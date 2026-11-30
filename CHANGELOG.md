@@ -9,6 +9,18 @@ stable release.
 
 ## [Unreleased]
 
+### Week of 2026-11-23
+
+#### Changed
+- `tao show` now omits empty final-verification failure details, making passed and legacy records easier to read.
+
+#### Fixed
+- Automatic slice completion and standalone commits no longer reject a path solely because it looks secret-related when the path is only being deleted. Other safety checks still apply.
+- After a qualifying manual commit, Tao now advances its saved workspace boundary when it can verify the live HEAD is on the same branch and descends from that boundary, preventing an unnecessary refusal on the next run.
+
+#### Reliability
+- TUI background results from abandoned detail or inspection requests are now ignored, so stale data cannot overwrite a newly opened detail or trigger an extra redraw.
+
 ### Week of 2026-11-16
 
 #### Added
