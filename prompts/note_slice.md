@@ -65,6 +65,7 @@ Command hygiene for declared verification commands:
 - For zero-match assertions, use `! grep -q` only over known readable search inputs so negated search errors cannot masquerade as success; do not use `grep -c` or `rg -c` as zero-match assertions.
 - Negative search gates must target the exact distinctive form being removed, as a fixed string (`-F`) including its surrounding delimiters, never a phrase that can also occur in text the slice preserves; when the pre-implementation run of such a gate fails as expected, confirm every matching line is one this slice removes.
 - For several checks, prefer a small test or repository script over complex shell composition.
+- If a command writes build outputs, lockfiles, coverage files, or version bumps into the worktree, choose the repository wrapper entrypoint or a non-writing form (for example `go build -o /dev/null ./cmd/tao`) and record that choice in `verification.source`; never add cleanup as a separate step and never drop an applicable check.
 
 ## Advisory coverage check
 
