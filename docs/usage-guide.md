@@ -364,7 +364,8 @@ effort (S/M/L), with `-` when unset; it hides before SLICES on narrow terminals.
 The separate **NEXT** action column recommends what to do, not permission to do it.
 It is not a section: WIP has no NOW/NEXT groups, and History has no DONE group.
 Filters and their enabled state persist in `<DataHome>/ui-filters.json` and
-combine with session-only search. Repository criteria are shared; WIP and History
+combine with session-only search. Selecting a repository or status turns filtering on,
+while `t` turns it off and keeps the criteria. Repository criteria are shared; WIP and History
 have independent status selections limited to their respective states. Turning
 filters off never changes which page a plan belongs to. Press `s` on WIP, Backlog,
 or History to open a per-page sort menu with column and direction choices.

@@ -79,10 +79,15 @@ func (m *filterMenu) handleKey(key term.KeyEvent, size term.Size) (filterMenuAct
 			change.Cleared = true
 		default:
 			index := m.selected - 1
+			var added bool
 			if index < len(m.repositories) {
-				toggleFilterValue(&m.filter.Repositories, m.repositories[index].ID)
+				added = toggleFilterValue(&m.filter.Repositories, m.repositories[index].ID)
 			} else {
-				toggleFilterValue(&m.filter.Statuses, m.statuses[index-len(m.repositories)].ID)
+				added = toggleFilterValue(&m.filter.Statuses, m.statuses[index-len(m.repositories)].ID)
+			}
+			if added && !m.filter.Enabled {
+				m.filter.Enabled = true
+				change.EnabledChanged = true
 			}
 		}
 	}
@@ -90,12 +95,13 @@ func (m *filterMenu) handleKey(key term.KeyEvent, size term.Size) (filterMenuAct
 	return filterMenuContinue, change
 }
 
-func toggleFilterValue(values *[]string, value string) {
+func toggleFilterValue(values *[]string, value string) bool {
 	if slices.Contains(*values, value) {
 		*values = slices.DeleteFunc(*values, func(item string) bool { return item == value })
-	} else {
-		*values = append(*values, value)
+		return false
 	}
+	*values = append(*values, value)
+	return true
 }
 
 func (m filterMenu) optionCount() int {
