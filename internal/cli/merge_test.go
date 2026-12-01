@@ -651,6 +651,12 @@ func TestMergeCommandRendersTypedFailures(t *testing.T) {
 		want []string
 	}{
 		{
+			name: "final verification required",
+			err:  fmt.Errorf("%w: stale verification", mergepkg.ErrFinalVerificationRequired),
+			is:   mergepkg.ErrFinalVerificationRequired,
+			want: []string{"Merge refused:", "stale verification", "current-contract verification", "workspace head", "tao run --reverify plan-a", "tao merge plan-a"},
+		},
+		{
 			name: "not approved",
 			err:  &mergepkg.NotApprovedError{PlanID: "plan-a", Reason: "review status \"completed\" verdict \"changes_requested\""},
 			is:   mergepkg.ErrNotApproved,
@@ -718,6 +724,9 @@ func TestMergeCommandRendersTypedFailures(t *testing.T) {
 				if !strings.Contains(out.String(), want) {
 					t.Fatalf("expected output to contain %q, got %q", want, out.String())
 				}
+			}
+			if errors.Is(tt.err, mergepkg.ErrFinalVerificationRequired) && (strings.Contains(out.String(), "review") || strings.Contains(out.String(), "--force")) {
+				t.Fatalf("verification refusal suggested approval bypass: %q", out.String())
 			}
 			if errors.Is(tt.err, mergepkg.ErrNoChangesToIntegrate) && (strings.Contains(out.String(), "Merge conflict") || strings.Contains(out.String(), "resolve conflicts")) {
 				t.Fatalf("empty squash mislabeled: %q", out.String())

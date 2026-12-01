@@ -1644,11 +1644,16 @@ After an external PR/manual merge, optionally run `tao merge <plan>` to record
 integration, not to complete an already-completed PR workflow. If the plan branch,
 review head, PR head, or workspace head is ancestral to default, Tao skips integration,
 records `plan_merged`, retains or marks `completed`, and attempts safe cleanup.
+Ancestry-proven integration records without review approval.
+Plans with a final-verification contract still require passing current-contract
+final verification at the workspace head; refresh it with `tao run --reverify <plan>`.
 Snapshots count only while matching the live plan tip; follow-up commits require
 the normal full-branch merge. Default-branch plans are never auto-detected this way:
 ancestry cannot distinguish their changes from unrelated work. For those plans or
 squashes/cherry-picks whose ancestry cannot prove integration, manually verify the
 intended changes landed before using `tao merge --record-only --force <plan>`.
+This forced record path likewise requires passing current-contract final verification
+for plans with a contract, but not an approved review verdict.
 Cleanup retries for such non-ancestral branches also require `--force`.
 A plan whose every slice completed with `no_changes` at the live branch tip and
 whose tip remains ancestral to default can close without a commit or `--force`,
