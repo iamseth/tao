@@ -2054,6 +2054,35 @@ Plan artifacts are never removed by workspace cleanup. See
 `tao workspace --help` and `tao cleanup --help` for exact subcommands and force
 options.
 
+#### Reconcile a drifted workspace
+
+If a run refuses because live HEAD "differs from durable workspace metadata",
+use `tao workspace status <plan>` to inspect the workspace. If the advance was
+intentional, use `tao workspace adopt <plan>` to re-pin the recorded HEAD without
+changing Git history or files. Do not edit workspace metadata by hand.
+
+Adopt requires a ready isolated worktree with matching linked-worktree/repository
+identity, clean and unambiguous Git status, the recorded branch, and a live HEAD
+that descends from the recorded HEAD. It refuses active Git operations and
+unsettled rebase or slice-completion intents. A branch switch, dirty worktree, or
+non-descendant HEAD is not adoptable; resolve the reported condition instead.
+When both HEADs already match, adopt succeeds without a write, after the other
+checks pass. Adoption does not approve work or authorize recovery or merging.
+
+After `tao workspace clean --force <plan>` removes the worktree, it settles the
+durable workspace record as cleaned. Use `tao workspace prepare <plan>` to
+re-create it explicitly, or let the next run prepare it. A stale ready record
+with a missing path also permits re-preparation when cleanup status is absent,
+pending, or held and there is no rebase intent. If removal succeeds but record
+settlement fails, Tao reports that partial success; do not restore the old JSON.
+
+`tao show <plan>` and `tao show --json <plan>` downgrade an otherwise runnable
+next action with the reason and guidance when live workspace inspection would
+refuse, including a cleaned or missing workspace needing preparation. Inspection
+is read-only and best-effort: inspection errors leave the derived verdict
+unchanged. Show never advances the recorded HEAD or recovers a rebase intent,
+and its verdict is not execution, approval, recovery, or merge authority.
+
 ### Validation warnings
 
 Keep blocking input facts separate from advisory command analysis. A selected

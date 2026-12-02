@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/iamseth/tao/internal/gitops"
 	mergepkg "github.com/iamseth/tao/internal/merge"
 	"github.com/iamseth/tao/internal/monitor"
 	"github.com/iamseth/tao/internal/plan"
@@ -21,10 +22,68 @@ import (
 	"github.com/iamseth/tao/internal/rework"
 	"github.com/iamseth/tao/internal/runstatus"
 	"github.com/iamseth/tao/internal/taodata"
+	"github.com/iamseth/tao/internal/testenv"
 	"github.com/iamseth/tao/internal/theme"
 	"github.com/iamseth/tao/internal/tui"
 	planview "github.com/iamseth/tao/internal/view"
 )
+
+func TestShowLiveRunnableWorkspace(t *testing.T) {
+	testenv.SkipIfShort(t)
+	repoRoot := newCLICommitRepo(t)
+	root := filepath.Join(t.TempDir(), "linked")
+	runCLICommitGit(t, repoRoot, "worktree", "add", "-b", "feature/show", root)
+	base, err := gitops.NewClient(root, nil).RevParse(context.Background(), "HEAD")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, scenario := range []string{"matching", "drift", "error", "cleaned", "missing"} {
+		t.Run(scenario, func(t *testing.T) {
+			detail := &plan.PlanDetail{State: plan.State{Status: plan.StatusPlanned, Repo: plan.Repo{Root: repoRoot}, Plan: plan.PlanState{ID: "plan-a", PendingSlices: []string{"001"}}, Workspace: &plan.Workspace{Strategy: plan.WorkspaceStrategyWorktree, Path: root, Branch: "feature/show", HeadSHA: base, LifecycleStatus: plan.WorkspaceStatusReady}}, Slices: plan.SlicesFile{Slices: []plan.Slice{{ID: "001", Status: plan.StatusPending}}}}
+			want := "the next pending slice is runnable"
+			switch scenario {
+			case "drift":
+				detail.State.Workspace.HeadSHA = "stale"
+				want = "tao workspace adopt plan-a"
+			case "error":
+				detail.State.Repo.Root = filepath.Join(t.TempDir(), "unavailable")
+			case "cleaned":
+				detail.State.Workspace.LifecycleStatus = plan.WorkspaceStatusCleaned
+				want = "tao workspace prepare plan-a"
+			case "missing":
+				detail.State.Workspace.Path = filepath.Join(t.TempDir(), "missing")
+				want = "tao workspace prepare plan-a"
+			}
+			for _, structured := range []bool{false, true} {
+				var out bytes.Buffer
+				args := []string{"plan-a"}
+				if structured {
+					args = append(args, "--json")
+				}
+				app := newTestApp(App{Out: &out, Err: &out})
+				if err := app.show(context.Background(), fakeRepository{details: map[string]*plan.PlanDetail{"plan-a": detail}}, args); err != nil {
+					t.Fatal(err)
+				}
+				if !strings.Contains(out.String(), want) {
+					t.Fatalf("json=%t: %s", structured, out.String())
+				}
+				if structured {
+					var payload planview.ShowPayload
+					if err := json.Unmarshal(out.Bytes(), &payload); err != nil {
+						t.Fatal(err)
+					}
+					if scenario == "drift" || scenario == "cleaned" || scenario == "missing" {
+						if payload.NextAction.Primary.Kind != plan.PlanActionNone || payload.NextAction.Primary.Class != plan.PlanActionClassRecovery || payload.NextAction.Primary.Command != want {
+							t.Fatalf("action=%+v", payload.NextAction)
+						}
+					}
+				} else if !strings.Contains(out.String(), "Next:") {
+					t.Fatal(out.String())
+				}
+			}
+		})
+	}
+}
 
 func TestShowCapturedPromptPointer(t *testing.T) {
 	fixture := newRunPlanFixture(t, plan.StatusPlanned, []string{"001-a"}, nil, "001-a", plan.StatusPending)

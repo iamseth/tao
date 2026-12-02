@@ -18,15 +18,17 @@ import (
 var workspaceCommand = commandMetadata{
 	name:                  "workspace",
 	minPrefix:             "w",
-	usageLines:            []string{"workspace (w) list", "workspace (w) prepare <plan-id-or-slug-or-path>", "workspace (w) status <plan-id-or-slug-or-path>", "workspace (w) clean [--force] [--force-active] [--force-dirty] <plan-id-or-slug-or-path>"},
+	usageLines:            []string{"workspace (w) list", "workspace (w) adopt <plan-id-or-slug-or-path>", "workspace (w) prepare <plan-id-or-slug-or-path>", "workspace (w) status <plan-id-or-slug-or-path>", "workspace (w) clean [--force] [--force-active] [--force-dirty] <plan-id-or-slug-or-path>"},
 	completionDescription: "Manage worktree workspaces",
 	long:                  "Manage isolated worktree workspaces for Tao plans. Prepare a plan workspace, inspect its metadata, list known workspaces, or preview and remove a completed workspace with explicit safety flags.",
 	examples: "  tao workspace list\n" +
 		"  tao workspace prepare my-plan\n" +
 		"  tao workspace status my-plan\n" +
+		"  tao workspace adopt my-plan\n" +
 		"  tao workspace clean --force --force-dirty my-plan",
 	subcommands: []commandSubcommand{
 		{name: "list", description: "List workspaces for the current repository"},
+		{name: "adopt", description: "Re-pin the recorded workspace HEAD to a clean descendant live HEAD", completion: completionContext{positional: completionPositional{index: 1, label: "plan", completer: completePlanIDs}}},
 		{name: "prepare", description: "Create or reuse a workspace for a plan", completion: completionContext{positional: completionPositional{index: 1, label: "plan", completer: completePlanIDs}}},
 		{name: "status", description: "Show workspace metadata for a plan", completion: completionContext{positional: completionPositional{index: 1, label: "plan", completer: completePlanIDs}}},
 		{name: "clean", description: "Preview or remove a plan workspace", registerFlags: registerWorkspaceCleanFlags, completion: completionContext{positional: completionPositional{index: 1, label: "plan", completer: completePlanIDs}}},
@@ -38,7 +40,7 @@ var workspaceCommand = commandMetadata{
 	},
 }
 
-const workspaceUsage = "usage: tao workspace list|prepare|status|clean"
+const workspaceUsage = "usage: tao workspace list|prepare|status|adopt|clean"
 
 func registerWorkspaceCleanFlags(fs *flag.FlagSet) {
 	fs.Bool("force", false, "remove the workspace after passing safety checks")
@@ -53,6 +55,8 @@ func (a App) workspace(ctx context.Context, repo plan.Resolver, args []string) e
 	switch args[0] {
 	case "list":
 		return a.workspaceList(ctx, args[1:])
+	case "adopt":
+		return a.workspaceAdopt(ctx, repo, args[1:])
 	case "prepare":
 		return a.workspacePrepare(ctx, repo, args[1:])
 	case "status":
@@ -113,6 +117,33 @@ func (a App) workspacePrepare(ctx context.Context, repo plan.Resolver, args []st
 	})
 }
 
+func (a App) workspaceAdopt(ctx context.Context, repo plan.Resolver, args []string) error {
+	if err := requirePositionals(args, 1, "usage: tao workspace adopt <plan-id-or-slug-or-path>"); err != nil {
+		return err
+	}
+	selector := args[0] //nolint:gosec // G602: guarded by requirePositionals above
+	return runpkg.WithOwnedPlan(ctx, repo, selector, runpkg.OwnedPlanOptions{
+		StartedAt: a.now().UTC(),
+		Scope: func(scopeCtx context.Context, initial *plan.PlanDetail, operation func(context.Context) error) error {
+			return runpkg.WithRepositoryAdmission(scopeCtx, initial, a.RepositoryAdmission, operation)
+		},
+	}, func(ownedCtx context.Context, refreshed *plan.PlanDetail) error {
+		record, err := plan.NewPlanRecord(refreshed.Dir, refreshed)
+		if err != nil {
+			return err
+		}
+		result, err := runpkg.AdoptWorkspaceHead(ownedCtx, refreshed, runpkg.WorkspaceAdoptDependencies{CommandRunner: a.CommandRunner, Record: record})
+		if err != nil {
+			return err
+		}
+		outcome := "Unchanged"
+		if result.Changed {
+			outcome = "Adopted"
+		}
+		return writef(a.Out, "Plan ID: %s\nBranch: %s\nPrevious HEAD: %s\nHEAD: %s\n%s\n", refreshed.State.Plan.ID, result.Branch, result.PreviousHead, result.Head, outcome)
+	})
+}
+
 func (a App) workspaceStatus(ctx context.Context, repo plan.Resolver, args []string) error {
 	if err := requirePositionals(args, 1, "usage: tao workspace status <plan-id-or-slug-or-path>"); err != nil {
 		return err
@@ -141,6 +172,42 @@ func (a App) workspaceClean(ctx context.Context, repo plan.Resolver, args []stri
 	if err != nil {
 		return err
 	}
+	options := workspace.CleanOptions{Force: force, ForceActive: forceActive, ForceDirty: forceDirty}
+	if force {
+		return runpkg.WithOwnedPlan(ctx, repo, input, runpkg.OwnedPlanOptions{
+			StartedAt: a.now().UTC(),
+			Scope: func(scopeCtx context.Context, initial *plan.PlanDetail, operation func(context.Context) error) error {
+				return runpkg.WithRepositoryAdmission(scopeCtx, initial, a.RepositoryAdmission, operation)
+			},
+		}, func(ownedCtx context.Context, refreshed *plan.PlanDetail) error {
+			if refreshed.State.Repo.Root == "" {
+				return fmt.Errorf("plan %s does not record a repo root", refreshed.State.Plan.ID)
+			}
+			manager, err := a.workspaceManager(refreshed.State.Repo.Root)
+			if err != nil {
+				return err
+			}
+			cleanPlan, err := manager.PlanClean(ownedCtx, refreshed.State.Plan.ID)
+			if err != nil {
+				return err
+			}
+			if err := workspace.ValidateClean(refreshed, cleanPlan, options); err != nil {
+				return err
+			}
+			removed, err := manager.Clean(ownedCtx, refreshed, options)
+			if err != nil {
+				return err
+			}
+			record, err := plan.NewPlanRecord(refreshed.Dir, refreshed)
+			if err == nil {
+				err = record.RecordWorkspaceCleaned(plan.WorkspaceCleanedRequest{CleanedAt: a.now().UTC()})
+			}
+			if err != nil {
+				return fmt.Errorf("worktree was removed but workspace record was not settled: %w", err)
+			}
+			return renderWorkspaceCleanPlan(a.Out, removed, true)
+		})
+	}
 	detail, manager, err := a.resolveWorkspacePlan(ctx, repo, input)
 	if err != nil {
 		return err
@@ -149,18 +216,10 @@ func (a App) workspaceClean(ctx context.Context, repo plan.Resolver, args []stri
 	if err != nil {
 		return err
 	}
-	options := workspace.CleanOptions{Force: force, ForceActive: forceActive, ForceDirty: forceDirty}
 	if err := workspace.ValidateClean(detail, cleanPlan, options); err != nil {
 		return err
 	}
-	if !force {
-		return renderWorkspaceCleanPlan(a.Out, cleanPlan, false)
-	}
-	removed, err := manager.Clean(ctx, detail, options)
-	if err != nil {
-		return err
-	}
-	return renderWorkspaceCleanPlan(a.Out, removed, true)
+	return renderWorkspaceCleanPlan(a.Out, cleanPlan, false)
 }
 
 func parseWorkspaceCleanArgs(args []string) (force bool, forceActive bool, forceDirty bool, input string, err error) {

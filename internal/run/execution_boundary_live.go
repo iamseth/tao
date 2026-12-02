@@ -256,107 +256,146 @@ func physicalGitMetadataPath(revParse func(string) (string, error), root string,
 	return workspace.PhysicalPath(path)
 }
 
+type recordedWorkspaceVerdictKind int
+
+const (
+	recordedWorkspaceOK recordedWorkspaceVerdictKind = iota
+	recordedWorkspaceAdvanceProven
+	recordedWorkspaceRecoverRebase
+	recordedWorkspaceRefuse
+)
+
+type recordedWorkspaceVerdict struct {
+	kind                          recordedWorkspaceVerdictKind
+	branch, expectedHead, newHead string
+	reason, suggestedCommand      string
+	label, root                   string
+	facts                         InterruptedSliceFacts
+	prepare                       bool // The run wrapper may re-prepare cleaned or missing workspaces.
+}
+
 func inspectRecordedWorkspaceBeforeAutomaticStart(ctx context.Context, detail *plan.PlanDetail, execution runExecution) error {
+	verdict, err := classifyRecordedWorkspaceBeforeAutomaticStart(ctx, detail, execution)
+	if err != nil {
+		return err
+	}
+	switch verdict.kind {
+	case recordedWorkspaceAdvanceProven:
+		record, err := planMutationRecord(execution, detail)
+		if err == nil {
+			err = record.AdvanceWorkspaceHead(verdict.branch, verdict.expectedHead, verdict.newHead)
+		}
+		if err != nil {
+			return fmt.Errorf("migrate stale %s boundary: %w", verdict.label, err)
+		}
+	case recordedWorkspaceRecoverRebase:
+		return recoverWorkspaceRebaseIntent(ctx, detail, execution, gitClient(execution, verdict.root), verdict.label, verdict.branch, verdict.newHead, verdict.facts)
+	case recordedWorkspaceRefuse:
+		if !verdict.prepare {
+			return fmt.Errorf("%s", verdict.reason)
+		}
+	}
+	return nil
+}
+
+func classifyRecordedWorkspaceBeforeAutomaticStart(ctx context.Context, detail *plan.PlanDetail, execution runExecution) (recordedWorkspaceVerdict, error) {
+	ok := recordedWorkspaceVerdict{kind: recordedWorkspaceOK}
+	refuse := func(reason string) (recordedWorkspaceVerdict, error) {
+		return recordedWorkspaceVerdict{kind: recordedWorkspaceRefuse, reason: reason, suggestedCommand: "tao workspace status " + detail.State.Plan.ID}, nil
+	}
+	prepare := func() (recordedWorkspaceVerdict, error) {
+		return recordedWorkspaceVerdict{kind: recordedWorkspaceRefuse, prepare: true, reason: "recorded workspace is cleaned or missing; prepare it before running", suggestedCommand: "tao workspace prepare " + detail.State.Plan.ID}, nil
+	}
 	if execution.Config.ExecutionMode != ExecutionModeIsolated || detail == nil {
-		return nil
+		return ok, nil
 	}
 	if detail.State.Workspace == nil {
 		if execution.Config.CommitPolicy != CommitPolicySlice {
-			return nil
+			return ok, nil
 		}
-		return inspectUnrecordedDefaultWorkspaceBeforeAutomaticStart(ctx, detail, execution)
+		return ok, inspectUnrecordedDefaultWorkspaceBeforeAutomaticStart(ctx, detail, execution)
 	}
 	workspaceState := detail.State.Workspace
 	if !recordedAutomaticWorktree(workspaceState) {
-		return nil
+		return ok, nil
 	}
 	hasRebaseIntent := workspaceState.RebaseIntent != nil
 	if !hasRebaseIntent && execution.Config.CommitPolicy != CommitPolicySlice {
-		return nil
+		return ok, nil
 	}
 	root := workspace.ResolveRecordedWorktree(detail).Path
 	if workspaceState.LifecycleStatus == plan.WorkspaceStatusCleaned && !hasRebaseIntent {
-		return nil
+		return prepare()
 	}
-	if workspaceState.LifecycleStatus != plan.WorkspaceStatusReady {
-		if _, err := os.Stat(root); err != nil {
-			if os.IsNotExist(err) && !hasRebaseIntent {
-				return nil
+	if _, err := os.Stat(root); err != nil {
+		if os.IsNotExist(err) && !hasRebaseIntent {
+			if workspaceState.LifecycleStatus != plan.WorkspaceStatusReady {
+				return prepare()
 			}
-			return fmt.Errorf("inspect recorded workspace before automatic slice: %w", err)
+			switch workspaceState.CleanupStatus {
+			case "", plan.WorkspaceCleanupStatusPending, plan.WorkspaceCleanupStatusHeld:
+				return prepare()
+			}
 		}
+		return ok, fmt.Errorf("inspect recorded workspace before automatic slice: %w", err)
 	}
 	label := workspaceState.LifecycleStatus + " workspace"
 	if workspaceState.LifecycleStatus == "" || strings.TrimSpace(workspaceState.Strategy) == "" {
 		label = "legacy workspace"
 	}
 	if reason := recordedWorktreeIdentityError(detail, root); reason != "" {
-		return fmt.Errorf("inspect %s before automatic slice: %s", label, reason)
+		return refuse(fmt.Sprintf("inspect %s before automatic slice: %s", label, reason))
 	}
 	if workspaceState.Branch == "" || workspaceState.HeadSHA == "" {
-		return fmt.Errorf("inspect %s before automatic slice: durable workspace metadata is missing branch or HEAD", label)
+		return refuse(fmt.Sprintf("inspect %s before automatic slice: durable workspace metadata is missing branch or HEAD", label))
 	}
 	if err := inspectLinkedWorktreeIdentity(ctx, detail, root, execution.Dependencies.CommandRunner); err != nil {
-		return fmt.Errorf("inspect %s before automatic slice identity: %w", label, err)
+		return ok, fmt.Errorf("inspect %s before automatic slice identity: %w", label, err)
 	}
 
 	git := gitClient(execution, root)
 	branch, err := git.CurrentBranch(ctx)
 	if err != nil {
-		return fmt.Errorf("inspect %s branch before automatic slice: %w", label, err)
+		return ok, fmt.Errorf("inspect %s branch before automatic slice: %w", label, err)
 	}
 	head, err := git.RevParse(ctx, "HEAD")
 	if err != nil {
-		return fmt.Errorf("inspect %s HEAD before automatic slice: %w", label, err)
+		return ok, fmt.Errorf("inspect %s HEAD before automatic slice: %w", label, err)
 	}
 	status, err := git.StatusPorcelain(ctx)
 	if err != nil {
-		return fmt.Errorf("inspect %s status before automatic slice: %w", label, err)
+		return ok, fmt.Errorf("inspect %s status before automatic slice: %w", label, err)
 	}
 	active, err := gitops.ActiveOperation(root)
 	if err != nil {
-		return fmt.Errorf("inspect %s Git state before automatic slice: %w", label, err)
+		return ok, fmt.Errorf("inspect %s Git state before automatic slice: %w", label, err)
 	}
 	facts := interruptedSliceFacts(InterruptedSliceInput{PorcelainStatus: status, ActiveGitOperation: active})
 	if hasRebaseIntent {
-		return recoverWorkspaceRebaseIntent(ctx, detail, execution, git, label, branch, head, facts)
+		return recordedWorkspaceVerdict{kind: recordedWorkspaceRecoverRebase, root: root, label: label, branch: branch, newHead: head, facts: facts}, nil
 	}
 	switch {
 	case facts.ActiveGitOperation != "":
-		return fmt.Errorf("automatic slice refused before workspace preparation: Git operation %q is active in the %s", facts.ActiveGitOperation, label)
+		return refuse(fmt.Sprintf("automatic slice refused before workspace preparation: Git operation %q is active in the %s", facts.ActiveGitOperation, label))
 	case facts.AmbiguousStatus:
-		return fmt.Errorf("automatic slice refused before workspace preparation: %s git status contains an ambiguous entry", label)
+		return refuse(fmt.Sprintf("automatic slice refused before workspace preparation: %s git status contains an ambiguous entry", label))
 	case facts.Conflicted:
-		return fmt.Errorf("automatic slice refused before workspace preparation: %s contains conflicted entries", label)
+		return refuse(fmt.Sprintf("automatic slice refused before workspace preparation: %s contains conflicted entries", label))
 	case facts.Dirty:
-		return fmt.Errorf("automatic slice refused before workspace preparation: %s contains unattributed changes (%s)", label, strings.Join(facts.ChangedPaths, ", "))
+		return refuse(fmt.Sprintf("automatic slice refused before workspace preparation: %s contains unattributed changes (%s)", label, strings.Join(facts.ChangedPaths, ", ")))
 	case branch == "" || gitops.ProtectedBranch(branch):
-		return fmt.Errorf("automatic slice refused before workspace preparation: unsafe %s branch %q", label, branch)
+		return refuse(fmt.Sprintf("automatic slice refused before workspace preparation: unsafe %s branch %q", label, branch))
 	case matchesWorkspaceBoundary(workspaceState, branch, head):
-		return nil
+		return ok, nil
 	case completedAutomaticSliceProvesBoundary(detail, branch, head):
-		record, err := planMutationRecord(execution, detail)
-		if err != nil {
-			return fmt.Errorf("migrate stale %s boundary: %w", label, err)
-		}
-		if err := record.AdvanceWorkspaceHead(branch, workspaceState.HeadSHA, head); err != nil {
-			return fmt.Errorf("migrate stale %s boundary: %w", label, err)
-		}
-		return nil
+		return recordedWorkspaceVerdict{kind: recordedWorkspaceAdvanceProven, label: label, branch: branch, expectedHead: workspaceState.HeadSHA, newHead: head}, nil
 	case manualCompletionProvesBoundary(detail, branch, head):
 		if ancestor, err := git.IsAncestor(ctx, workspaceState.HeadSHA, head); err == nil && ancestor {
-			record, err := planMutationRecord(execution, detail)
-			if err != nil {
-				return fmt.Errorf("migrate stale %s boundary: %w", label, err)
-			}
-			if err := record.AdvanceWorkspaceHead(branch, workspaceState.HeadSHA, head); err != nil {
-				return fmt.Errorf("migrate stale %s boundary: %w", label, err)
-			}
-			return nil
+			return recordedWorkspaceVerdict{kind: recordedWorkspaceAdvanceProven, label: label, branch: branch, expectedHead: workspaceState.HeadSHA, newHead: head}, nil
 		}
 		fallthrough
 	default:
-		return fmt.Errorf("automatic slice refused before workspace preparation: %s differs from durable workspace metadata: durable branch %q HEAD %s; live branch %q HEAD %s. Run tao workspace status %s, reconcile the worktree manually, then retry", label, workspaceState.Branch, diagnosticSHA(workspaceState.HeadSHA), branch, diagnosticSHA(head), detail.State.Plan.ID)
+		return recordedWorkspaceVerdict{kind: recordedWorkspaceRefuse, suggestedCommand: "tao workspace adopt " + detail.State.Plan.ID, reason: fmt.Sprintf("automatic slice refused before workspace preparation: %s differs from durable workspace metadata: durable branch %q HEAD %s; live branch %q HEAD %s. Run tao workspace status %s, reconcile the worktree manually, then retry, or run tao workspace adopt %s after confirming the live HEAD is the intended boundary", label, workspaceState.Branch, diagnosticSHA(workspaceState.HeadSHA), branch, diagnosticSHA(head), detail.State.Plan.ID, detail.State.Plan.ID)}, nil
 	}
 }
 

@@ -184,7 +184,7 @@ commands also accept the short unambiguous prefixes shown by help.
 | Plan | `list`, `show`, `report`, `note`, `validate`, `staleness`, `edit`, `park`, `unpark`, `abandon`, `delete` | Capture backlog items and inspect, validate, share, or maintain local plans. |
 | Planner routing | `tao route show <route-id>`, `tao route list`, `tao route link <route-id> <plan-id>` | Inspect the local routing ledger or repair a same-repository plan link; all accept `--repo REPO` and `--json`. |
 | Execution | `run`, `commit`, `approve`, `review`, `rework` | Execute slices, satisfy gates, inspect exact-diff reviews, and address findings. |
-| Workspace and cleanup | `workspace`, `cleanup`, `merge` | Inspect managed worktrees, clean eligible Git state, and integrate approved plans. |
+| Workspace and cleanup | `workspace`, `cleanup`, `merge` | Inspect managed worktrees, adopt a clean descendant HEAD, clean eligible Git state, and integrate approved plans. |
 | Repository | `init`, `repo`, `steal` | Register checkouts, inspect repository configuration and health, and fetch a read-only scouting snapshot. |
 | Monitoring | `ui`, `monitor`, `status`, `insights`, `log` | See cross-repository work, resolved settings, telemetry, and run logs; `insights` offers `--digest`, `--scorecard`, or monthly `--trend` (also `--trend --json`), optionally with `--all-repos`. See [interpretation](docs/usage-guide.md#monthly-trends--compare-creation-cohorts). |
 | Prompts and agents | `prompt`, `draft-prompt`, `install-prompts` | Render, save, and install Tao's agent prompts. |

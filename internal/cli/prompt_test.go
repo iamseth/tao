@@ -324,6 +324,19 @@ func TestPromptRendersCanonicalPrompts(t *testing.T) {
 	}
 
 	out.Reset()
+	if err := app.Run(context.Background(), []string{"prompt", "fix-plan"}); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		"a missing or mismatched workspace is a stop",
+		"When `tao workspace status` shows a clean worktree on the recorded branch whose live HEAD descends from the recorded HEAD, the sanctioned reconcile is `tao workspace adopt <plan>`; any other drift remains a stop.",
+	} {
+		if !strings.Contains(out.String(), want) {
+			t.Fatalf("expected rendered fix-plan prompt content %q, got %q", want, out.String())
+		}
+	}
+
+	out.Reset()
 	if err := app.Run(context.Background(), []string{"prompt", "slice"}); err != nil {
 		t.Fatal(err)
 	}

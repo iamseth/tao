@@ -3,13 +3,16 @@ package cli
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
+	"github.com/iamseth/tao/internal/gitops"
 	"github.com/iamseth/tao/internal/plan"
 	"github.com/iamseth/tao/internal/taodata"
+	"github.com/iamseth/tao/internal/testenv"
 	"github.com/iamseth/tao/internal/workspace"
 )
 
@@ -240,10 +243,78 @@ func TestWorkspaceStatusLabelsMissingDurableHead(t *testing.T) {
 
 func TestWorkspaceRejectsUsageErrors(t *testing.T) {
 	app := workspaceTestApp(&bytes.Buffer{}, &fakeWorkspaceManager{})
-	for _, args := range [][]string{nil, {"wat"}, {"list", "extra"}, {"status"}, {"prepare"}, {"clean", "--bad", "plan-a"}, {"clean", "a", "b"}} {
+	for _, args := range [][]string{nil, {"wat"}, {"list", "extra"}, {"status"}, {"adopt"}, {"prepare"}, {"clean", "--bad", "plan-a"}, {"clean", "a", "b"}} {
 		if err := app.workspace(context.Background(), fakeRepository{}, args); err == nil {
 			t.Fatalf("expected usage error for args %#v", args)
 		}
+	}
+}
+
+func TestWorkspaceAdopt(t *testing.T) {
+	testenv.SkipIfShort(t)
+	for _, scenario := range []string{"success", "noop", "refusal"} {
+		t.Run(scenario, func(t *testing.T) {
+			repoRoot := newCLICommitRepo(t)
+			root := filepath.Join(t.TempDir(), "linked")
+			runCLICommitGit(t, repoRoot, "worktree", "add", "-b", "feature/adopt", root)
+			detail := persistedWorkspaceCleanDetail(t, plan.StatusPlanned)
+			detail.State.Repo.Root = repoRoot
+			// Resolve both boundaries through the same client used by the command.
+			git := gitops.NewClient(root, nil)
+			base, err := git.RevParse(context.Background(), "HEAD")
+			if err != nil {
+				t.Fatal(err)
+			}
+			detail.State.Workspace = &plan.Workspace{Strategy: plan.WorkspaceStrategyWorktree, Path: root, Branch: "feature/adopt", HeadSHA: base, LifecycleStatus: plan.WorkspaceStatusReady}
+			if scenario == "success" {
+				runCLICommitGit(t, root, "commit", "--allow-empty", "-m", "next")
+			}
+			if scenario == "refusal" {
+				detail.State.Workspace.RebaseIntent = &plan.WorkspaceRebaseIntent{}
+			}
+			data, err := json.Marshal(detail.State)
+			if err != nil {
+				t.Fatal(err)
+			}
+			statePath := filepath.Join(detail.Dir, "state.json")
+			if err := os.WriteFile(statePath, data, 0600); err != nil {
+				t.Fatal(err)
+			}
+			var out bytes.Buffer
+			app := newTestApp(App{Out: &out, Err: &out})
+			err = app.workspace(context.Background(), fakeRepository{details: map[string]*plan.PlanDetail{"plan-a": detail}}, []string{"adopt", "plan-a"})
+			after, readErr := os.ReadFile(statePath) //nolint:gosec // G304: test-owned temporary state path
+			if readErr != nil {
+				t.Fatal(readErr)
+			}
+			if scenario == "refusal" {
+				if err == nil || !bytes.Equal(data, after) {
+					t.Fatalf("error=%v state changed=%v", err, !bytes.Equal(data, after))
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			want := "Unchanged"
+			if scenario == "success" {
+				want = "Adopted"
+			}
+			if !strings.Contains(out.String(), want) || !strings.Contains(out.String(), "Previous HEAD: "+base) {
+				t.Fatal(out.String())
+			}
+			var state plan.State
+			if err := json.Unmarshal(after, &state); err != nil {
+				t.Fatal(err)
+			}
+			head, err := git.RevParse(context.Background(), "HEAD")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if state.Workspace.HeadSHA != head {
+				t.Fatalf("persisted head=%s want %s", state.Workspace.HeadSHA, head)
+			}
+		})
 	}
 }
 
@@ -378,14 +449,35 @@ func TestWorkspacePrepareAndStatusUseTypedPlanBranch(t *testing.T) {
 	}
 }
 
+func persistedWorkspaceCleanDetail(t *testing.T, status string) *plan.PlanDetail {
+	t.Helper()
+	detail := workspacePlanDetail("plan-a", status)
+	detail.Dir = t.TempDir()
+	detail.State.Workspace = &plan.Workspace{Branch: "tao/plan-a", HeadSHA: "abc1234", Path: "/repo/.tao/workspaces/plan-a", LifecycleStatus: plan.WorkspaceStatusReady}
+	for name, value := range map[string]any{"state.json": detail.State, "slices.json": detail.Slices} {
+		data, err := json.Marshal(value)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(detail.Dir, name), data, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return detail
+}
+
 func TestWorkspaceCleanPreviewsByDefault(t *testing.T) {
 	var out bytes.Buffer
 	manager := &fakeWorkspaceManager{cleanPlan: workspace.CleanPlan{Path: "/repo/.tao/workspaces/plan-a", Branch: "tao/plan-a", Status: "clean", CanRemove: true, Reason: "workspace is clean", Actions: []string{"git worktree remove /repo/.tao/workspaces/plan-a"}}}
 	app := workspaceTestApp(&out, manager)
-	repo := fakeRepository{details: map[string]*plan.PlanDetail{"plan-a": workspacePlanDetail("plan-a", plan.StatusCompleted)}}
-
+	detail := persistedWorkspaceCleanDetail(t, plan.StatusCompleted)
+	repo := fakeRepository{details: map[string]*plan.PlanDetail{"plan-a": detail}}
+	before := readText(t, filepath.Join(detail.Dir, "state.json"))
 	if err := app.workspace(context.Background(), repo, []string{"clean", "plan-a"}); err != nil {
 		t.Fatal(err)
+	}
+	if after := readText(t, filepath.Join(detail.Dir, "state.json")); after != before {
+		t.Fatal("preview changed state")
 	}
 	if manager.cleanCalled {
 		t.Fatal("clean without --force should not remove workspace")
@@ -440,14 +532,19 @@ func TestWorkspaceCleanRefusesActiveMissingProtectedAndUnmerged(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			manager := &fakeWorkspaceManager{cleanPlan: test.cleanPlan}
 			app := workspaceTestApp(&bytes.Buffer{}, manager)
-			repo := fakeRepository{details: map[string]*plan.PlanDetail{"plan-a": workspacePlanDetail("plan-a", test.status)}}
+			repo := fakeRepository{details: map[string]*plan.PlanDetail{"plan-a": persistedWorkspaceCleanDetail(t, test.status)}}
 
+			detail := repo.details["plan-a"]
+			before := readText(t, filepath.Join(detail.Dir, "state.json"))
 			err := app.workspace(context.Background(), repo, test.args)
 			if err == nil || !strings.Contains(err.Error(), test.want) {
 				t.Fatalf("expected %q error, got %v", test.want, err)
 			}
 			if manager.cleanCalled {
 				t.Fatal("refused cleanup should not remove workspace")
+			}
+			if after := readText(t, filepath.Join(detail.Dir, "state.json")); after != before {
+				t.Fatal("refused cleanup changed state")
 			}
 		})
 	}
@@ -488,7 +585,7 @@ func TestWorkspaceCleanCurrentSliceAndOverrideForwarding(t *testing.T) {
 		t.Run(status, func(t *testing.T) {
 			manager := &fakeWorkspaceManager{cleanPlan: workspace.CleanPlan{Dirty: true, Status: "dirty"}}
 			app := workspaceTestApp(&bytes.Buffer{}, manager)
-			detail := workspacePlanDetail("plan-a", status)
+			detail := persistedWorkspaceCleanDetail(t, status)
 			current := "001-work"
 			detail.State.Plan.CurrentSlice = &current
 			repo := fakeRepository{details: map[string]*plan.PlanDetail{"plan-a": detail}}
@@ -536,14 +633,14 @@ func TestWorkspaceCleanUsesExplicitPlansDirectoryContext(t *testing.T) {
 func TestWorkspaceCleanRequiresExplicitForceForDirtyAndActive(t *testing.T) {
 	manager := &fakeWorkspaceManager{cleanPlan: workspace.CleanPlan{Path: "/repo/.tao/workspaces/plan-a", Dirty: true, Reason: "workspace has uncommitted changes"}}
 	app := workspaceTestApp(&bytes.Buffer{}, manager)
-	repo := fakeRepository{details: map[string]*plan.PlanDetail{"plan-a": workspacePlanDetail("plan-a", plan.StatusCompleted)}}
+	repo := fakeRepository{details: map[string]*plan.PlanDetail{"plan-a": persistedWorkspaceCleanDetail(t, plan.StatusCompleted)}}
 
 	err := app.workspace(context.Background(), repo, []string{"clean", "--force", "plan-a"})
 	if err == nil || !strings.Contains(err.Error(), "--force-dirty") {
 		t.Fatalf("expected dirty force error, got %v", err)
 	}
 
-	activeRepo := fakeRepository{details: map[string]*plan.PlanDetail{"plan-a": workspacePlanDetail("plan-a", plan.StatusInProgress)}}
+	activeRepo := fakeRepository{details: map[string]*plan.PlanDetail{"plan-a": persistedWorkspaceCleanDetail(t, plan.StatusInProgress)}}
 	err = app.workspace(context.Background(), activeRepo, []string{"clean", "--force", "--force-dirty", "plan-a"})
 	if err == nil || !strings.Contains(err.Error(), "--force-active") {
 		t.Fatalf("expected active force error, got %v", err)
@@ -554,7 +651,8 @@ func TestWorkspaceCleanForceRemovesWithDirtyOverride(t *testing.T) {
 	var out bytes.Buffer
 	manager := &fakeWorkspaceManager{cleanPlan: workspace.CleanPlan{Path: "/repo/.tao/workspaces/plan-a", Dirty: true, Reason: "workspace has uncommitted changes"}}
 	app := workspaceTestApp(&out, manager)
-	repo := fakeRepository{details: map[string]*plan.PlanDetail{"plan-a": workspacePlanDetail("plan-a", plan.StatusCompleted)}}
+	detail := persistedWorkspaceCleanDetail(t, plan.StatusCompleted)
+	repo := fakeRepository{details: map[string]*plan.PlanDetail{"plan-a": detail}}
 
 	if err := app.workspace(context.Background(), repo, []string{"clean", "--force", "--force-dirty", "plan-a"}); err != nil {
 		t.Fatal(err)
@@ -562,8 +660,37 @@ func TestWorkspaceCleanForceRemovesWithDirtyOverride(t *testing.T) {
 	if !manager.cleanCalled || !manager.cleanOptions.ForceDirty {
 		t.Fatalf("expected dirty forced clean, called=%v options=%#v", manager.cleanCalled, manager.cleanOptions)
 	}
+	var state plan.State
+	if err := json.Unmarshal([]byte(readText(t, filepath.Join(detail.Dir, "state.json"))), &state); err != nil {
+		t.Fatal(err)
+	}
+	if state.Workspace.LifecycleStatus != plan.WorkspaceStatusCleaned || state.Workspace.CleanupStatus != plan.WorkspaceCleanupStatusDone || state.Workspace.Timing.CleanedAt == nil {
+		t.Fatalf("unsettled workspace: %+v", state.Workspace)
+	}
 	if !strings.Contains(out.String(), "Clean: cleaned") {
 		t.Fatalf("expected cleaned output, got %q", out.String())
+	}
+}
+
+func TestWorkspaceCleanReportsUnsettledRecordAfterRemoval(t *testing.T) {
+	detail := persistedWorkspaceCleanDetail(t, plan.StatusCompleted)
+	detail.State.Workspace = nil
+	data, err := json.Marshal(detail.State)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(detail.Dir, "state.json"), data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	manager := &fakeWorkspaceManager{cleanPlan: workspace.CleanPlan{Status: "clean", CanRemove: true}}
+	app := workspaceTestApp(&bytes.Buffer{}, manager)
+	repo := fakeRepository{details: map[string]*plan.PlanDetail{"plan-a": detail}}
+	err = app.workspace(context.Background(), repo, []string{"clean", "--force", "plan-a"})
+	if err == nil || !strings.Contains(err.Error(), "worktree was removed") || !strings.Contains(err.Error(), "record was not settled") {
+		t.Fatalf("expected partial success error, got %v", err)
+	}
+	if !manager.cleanCalled {
+		t.Fatal("expected Git removal before settlement failure")
 	}
 }
 

@@ -12,6 +12,7 @@ import (
 	mergepkg "github.com/iamseth/tao/internal/merge"
 	"github.com/iamseth/tao/internal/monitor"
 	"github.com/iamseth/tao/internal/plan"
+	runpkg "github.com/iamseth/tao/internal/run"
 	"github.com/iamseth/tao/internal/runstatus"
 	"github.com/iamseth/tao/internal/taodata"
 	"github.com/iamseth/tao/internal/theme"
@@ -68,6 +69,22 @@ func (a App) show(ctx context.Context, repo plan.Repository, args []string) erro
 		if inspectErr == nil {
 			loaded.Detail.SingleMergeIntentRecovery = &observation
 			loaded.Derived = plan.Derive(loaded.Detail, loaded.Now)
+		}
+	}
+	ws := loaded.Detail.State.Workspace
+	isolated := false
+	if ws != nil {
+		switch strings.TrimSpace(ws.Strategy) {
+		case plan.WorkspaceStrategyWorktree, "worktree":
+			isolated = true
+		case "":
+			isolated = strings.TrimSpace(ws.Path) != "" || strings.TrimSpace(ws.Root) != ""
+		}
+	}
+	primary := loaded.Derived.NextAction.Primary
+	if merging == nil && isolated && primary.Kind == plan.PlanActionRun && primary.Reason == "the next pending slice is runnable" {
+		if inspection, inspectErr := runpkg.InspectRunnableWorkspace(ctx, loaded.Detail, a.CommandRunner); inspectErr == nil && !inspection.Runnable {
+			loaded.Derived.NextAction = plan.PlanNextAction{Primary: plan.PlanAction{Kind: plan.PlanActionNone, Class: plan.PlanActionClassRecovery, Command: inspection.SuggestedCommand, Reason: inspection.Reason}, Alternatives: []plan.PlanAction{}}
 		}
 	}
 	if flagBoolValue(fs, "json") {

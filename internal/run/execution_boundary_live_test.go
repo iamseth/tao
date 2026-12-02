@@ -18,6 +18,52 @@ import (
 	"github.com/iamseth/tao/internal/testenv"
 )
 
+func TestInspectRecordedWorkspaceMissingReadyWorktree(t *testing.T) {
+	testenv.SkipIfShort(t)
+	t.Parallel()
+	repoRoot := t.TempDir()
+	runRebaseRecoveryGit(t, repoRoot, "init", "-b", "main")
+	runRebaseRecoveryGit(t, repoRoot, "commit", "--allow-empty", "-m", "base")
+	head := rebaseRecoveryGitOutput(t, repoRoot, "rev-parse", "HEAD")
+	root := filepath.Join(t.TempDir(), "isolated")
+	runRebaseRecoveryGit(t, repoRoot, "worktree", "add", "-b", "feature/missing", root)
+	runRebaseRecoveryGit(t, repoRoot, "worktree", "remove", root)
+	for _, tt := range []struct {
+		name      string
+		cleanup   string
+		lifecycle string
+		intent    *plan.WorkspaceRebaseIntent
+		wantErr   bool
+	}{
+		{name: "empty cleanup", lifecycle: plan.WorkspaceStatusReady},
+		{name: "pending cleanup", lifecycle: plan.WorkspaceStatusReady, cleanup: plan.WorkspaceCleanupStatusPending},
+		{name: "held cleanup", lifecycle: plan.WorkspaceStatusReady, cleanup: plan.WorkspaceCleanupStatusHeld},
+		{name: "rebase intent", lifecycle: plan.WorkspaceStatusReady, intent: &plan.WorkspaceRebaseIntent{}, wantErr: true},
+		{name: "cleaned", lifecycle: plan.WorkspaceStatusCleaned, cleanup: plan.WorkspaceCleanupStatusDone},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			detail := &plan.PlanDetail{State: plan.State{
+				Repo: plan.Repo{Root: repoRoot},
+				Workspace: &plan.Workspace{Strategy: plan.WorkspaceStrategyWorktree, Path: root,
+					Branch: "feature/missing", HeadSHA: head, LifecycleStatus: tt.lifecycle,
+					CleanupStatus: tt.cleanup, RebaseIntent: tt.intent},
+			}}
+			execution := runExecution{
+				Config:       ExecutionConfig{ResolvedRunOptions: ResolvedRunOptions{ExecutionMode: ExecutionModeIsolated, CommitPolicy: CommitPolicySlice}},
+				Dependencies: RunDependencies{CommandRunner: defaultCommandRunner},
+			}
+			err := inspectRecordedWorkspaceBeforeAutomaticStart(context.Background(), detail, execution)
+			if tt.wantErr {
+				if err == nil {
+					t.Fatal("missing worktree with rebase intent must refuse")
+				}
+			} else if err != nil {
+				t.Fatalf("want missing worktree admitted for preparation, got: %v", err)
+			}
+		})
+	}
+}
+
 func TestInspectSelectedTypedPlacement(t *testing.T) {
 	testenv.SkipIfShort(t)
 	t.Parallel()
@@ -207,6 +253,9 @@ func TestInspectRecordedWorkspaceDoesNotAdvanceUnsafeOrUnprovenBoundary(t *testi
 			err := inspectRecordedWorkspaceBeforeAutomaticStart(context.Background(), detail, execution)
 			if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
 				t.Fatalf("error = %v, want %q", err, tt.wantErr)
+			}
+			if tt.unprove && !strings.Contains(err.Error(), "tao workspace adopt plan-a") {
+				t.Fatal(err)
 			}
 			if factoryCalls != 0 || detail.State.Workspace.HeadSHA != "base" {
 				t.Fatalf("factory calls = %d, workspace = %#v; want no mutation", factoryCalls, detail.State.Workspace)

@@ -729,6 +729,31 @@ func (r *PlanRecord) RecordWorkspaceReady(request WorkspaceReadyRequest) error {
 	})
 }
 
+// WorkspaceCleanedRequest records when Git worktree removal completed.
+type WorkspaceCleanedRequest struct {
+	CleanedAt time.Time
+}
+
+// RecordWorkspaceCleaned settles cleanup without replacing workspace provenance.
+func (r *PlanRecord) RecordWorkspaceCleaned(request WorkspaceCleanedRequest) error {
+	store, err := r.storeOrDefault()
+	if err != nil {
+		return err
+	}
+	return r.applyStateEvent(store, func(detail *PlanDetail, _ *artifactChangeSet) ([]Event, error) {
+		workspace := detail.State.Workspace
+		if workspace == nil {
+			return nil, fmt.Errorf("plan %s has no workspace to mark cleaned", detail.State.Plan.ID)
+		}
+		cleanedAt := request.CleanedAt.UTC()
+		workspace.LifecycleStatus = WorkspaceStatusCleaned
+		workspace.CleanupStatus = WorkspaceCleanupStatusDone
+		workspace.Timing.CleanedAt = &cleanedAt
+		workspace.Timing.LastActivityAt = &cleanedAt
+		return nil, nil
+	})
+}
+
 // AdvanceWorkspaceHead advances the durable workspace HEAD only from the exact
 // branch and HEAD inspected by the caller. An exact postimage is an idempotent
 // success so recovery can safely retry a journaled mutation.

@@ -54,6 +54,7 @@ Perform these checks in order before any fix:
 3. Run `tao workspace status <plan>`. Confirm the recorded workspace before
    touching files; a missing or mismatched workspace is a stop, not permission
    to use another checkout.
+   When `tao workspace status` shows a clean worktree on the recorded branch whose live HEAD descends from the recorded HEAD, the sanctioned reconcile is `tao workspace adopt <plan>`; any other drift remains a stop.
 4. Run `tao staleness <plan>`.
 5. Read the last twenty lines of `events.jsonl` and, when present,
    `ui-launch.log` in the plan directory printed by `tao show`. Report missing

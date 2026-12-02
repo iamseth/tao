@@ -439,12 +439,18 @@ _tao() {
       ;;
     w|wo|wor|work|works|worksp|workspa|workspac|workspace)
       if (( CURRENT == 3 )); then
-        subcommands=('list:List workspaces for the current repository' 'prepare:Create or reuse a workspace for a plan' 'status:Show workspace metadata for a plan' 'clean:Preview or remove a plan workspace')
+        subcommands=('list:List workspaces for the current repository' 'adopt:Re-pin the recorded workspace HEAD to a clean descendant live HEAD' 'prepare:Create or reuse a workspace for a plan' 'status:Show workspace metadata for a plan' 'clean:Preview or remove a plan workspace')
         _describe -t commands 'workspace command' subcommands
         return
       fi
       case ${words[3]} in
         list)
+          ;;
+        adopt)
+          if _tao_at_positional 4 1 0 ',,'; then
+            plan_ids=("${(@f)$(${words[1]} complete plan-ids 2>/dev/null)}")
+            compadd -a plan_ids
+          fi
           ;;
         prepare)
           if _tao_at_positional 4 1 0 ',,'; then
