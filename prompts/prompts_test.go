@@ -95,6 +95,8 @@ func TestSlicingVerificationCommandHygiene(t *testing.T) {
 		{"reject count assertions", "do not use `grep -c` or `rg -c` as zero-match assertions."},
 		{"simple checks", "For several checks, prefer a small test or repository script over complex shell composition."},
 		{"side-effect-aware command choice", "choose the repository wrapper entrypoint or a non-writing form (for example `go build -o /dev/null ./cmd/tao`) and record that choice in `verification.source`"},
+		{"derived pinned values", "obtain the value from a dry run or from an identical existing construct in the repository and cite that origin in `verification.source`"},
+		{"undeterminable pinned values", "A pinned value the slicer cannot derive is a contract conflict waiting to happen"},
 	}
 	for _, prompt := range []string{PromptSlice, PromptNoteSlice} {
 		t.Run(prompt, func(t *testing.T) {
@@ -110,6 +112,16 @@ func TestSlicingVerificationCommandHygiene(t *testing.T) {
 				})
 			}
 		})
+	}
+}
+
+func TestSlicePromptDerivesPinnedValuesBeforeFreezing(t *testing.T) {
+	got, err := Render(PromptSlice, Data{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(got, "That run cannot supply a value for output a future slice creates") {
+		t.Error("slice prompt missing dry-run pinned-value guidance")
 	}
 }
 

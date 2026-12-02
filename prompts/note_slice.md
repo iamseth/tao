@@ -66,6 +66,8 @@ Command hygiene for declared verification commands:
 - Negative search gates must target the exact distinctive form being removed, as a fixed string (`-F`) including its surrounding delimiters, never a phrase that can also occur in text the slice preserves; when the pre-implementation run of such a gate fails as expected, confirm every matching line is one this slice removes.
 - For several checks, prefer a small test or repository script over complex shell composition.
 - If a command writes build outputs, lockfiles, coverage files, or version bumps into the worktree, choose the repository wrapper entrypoint or a non-writing form (for example `go build -o /dev/null ./cmd/tao`) and record that choice in `verification.source`; never add cleanup as a separate step and never drop an applicable check.
+- When a gate or task asserts an exact count, literal string, exact line format, or framework feature for output the slice will create, obtain the value from a dry run or from an identical existing construct in the repository and cite that origin in `verification.source`, or assert the invariant structurally: the named property or grant rather than a total count, a wildcard-tolerant match rather than one literal action, a parsed structure rather than one grep line, and the behavior the task changes rather than a renderer string it does not.
+- A pinned value the slicer cannot derive is a contract conflict waiting to happen: put it in `manual_checks` or in a task that says to make the assertion match the produced output and record it, never in a frozen verification command.
 
 ## Advisory coverage check
 

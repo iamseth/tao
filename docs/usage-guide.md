@@ -799,7 +799,10 @@ context — it slices from the conversation, not from a file you pass it.
   not invented. It prefers the **narrowest** documented command that covers the
   touched area over broad `go test ./...` / `make test` sweeps. During planning,
   run a chosen command when it does not depend on future slice outputs so setup
-  mistakes are caught before the plan is persisted.
+  mistakes are caught before the plan is persisted. Gates
+  never pin an exact count, literal string, or line format for output the slice
+  has not produced yet; the slicer derives the value from a dry run or an
+  existing construct, or asserts the invariant structurally.
 - Concrete repository files or directories that must exist before work begins
   are declared as **required inputs**. Do not derive them from command text; most
   slices need no input declaration. See [Required inputs](plan-format.md#required-inputs)
