@@ -18,6 +18,99 @@ import (
 	"github.com/iamseth/tao/internal/testenv"
 )
 
+func TestSliceVerifierObserved(t *testing.T) {
+	t.Parallel()
+	for _, mode := range []string{"passing", "hook error", "nil hook", "correction", "failed"} {
+		t.Run(mode, func(t *testing.T) {
+			root := sliceVerifierRoot(t)
+			commands := []string{"first", "next"}
+			var steps []plan.VerificationStep
+			if mode == "correction" {
+				if err := os.Mkdir(filepath.Join(root, "pkg"), 0700); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(filepath.Join(root, "pkg", "example_test.go"), []byte("package example"), 0600); err != nil {
+					t.Fatal(err)
+				}
+				commands[0] = "go test pkg/example_test.go"
+				steps = []plan.VerificationStep{{Command: commands[0], CWD: "pkg"}}
+			}
+			calls, observed := 0, 0
+			failure := errors.New("runner failed")
+			v := SliceVerifier{
+				Now: func() time.Time { return time.Unix(100, 0) },
+				CommandRunner: func(_ context.Context, _, _ string, _ []string, _, stderr io.Writer) error {
+					calls++
+					if mode == "failed" {
+						return failure
+					}
+					if mode == "correction" && calls == 1 {
+						_, _ = io.WriteString(stderr, "No test files found")
+						return failure
+					}
+					return nil
+				},
+				ObserveWorktree: func(ctx context.Context) (map[string]string, map[string]bool, error) {
+					observed++
+					wantCalls := observed
+					if mode == "correction" {
+						wantCalls++
+					}
+					if calls != wantCalls || ctx.Err() != nil {
+						t.Fatalf("observation timing: calls=%d observed=%d err=%v", calls, observed, ctx.Err())
+					}
+					if mode == "hook error" {
+						return nil, nil, errors.New("unavailable")
+					}
+					return map[string]string{"file": commands[observed-1]}, map[string]bool{"file": true}, nil
+				},
+			}
+			if mode == "nil hook" {
+				v.ObserveWorktree = nil
+			}
+			request := SliceVerificationRequest{root, plan.Verification{Commands: commands, Steps: steps}}
+			runs, observations, err := v.VerifyObserved(context.Background(), request)
+			if mode == "failed" {
+				var gateErr *SliceVerificationError
+				if !errors.As(err, &gateErr) || !errors.Is(err, failure) || gateErr.CommandIndex != 1 || gateErr.Command != "first" || len(runs) != 1 || runs[0].Result != "failed" || observations != nil || observed != 0 {
+					t.Fatalf("runs=%+v observations=%+v err=%v", runs, observations, err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if mode == "nil hook" {
+				plain, err := v.Verify(context.Background(), request)
+				if err != nil || observations != nil || !reflect.DeepEqual(runs, plain) {
+					t.Fatalf("nil hook changed verification: %+v %+v %v", runs, plain, err)
+				}
+				return
+			}
+			if len(observations) != 2 || observed != 2 {
+				t.Fatalf("observations=%+v calls=%d", observations, observed)
+			}
+			for i, observation := range observations {
+				command := commands[i]
+				if mode == "correction" && i == 0 {
+					command = "go test example_test.go"
+				}
+				if observation.Index != i+1 || observation.Command != command || observation.Available != (mode != "hook error") {
+					t.Fatalf("observation=%+v", observation)
+				}
+				if observation.Available && (!reflect.DeepEqual(observation.Paths, map[string]string{"file": commands[i]}) || !observation.Untracked["file"]) {
+					t.Fatalf("snapshot=%+v", observation)
+				}
+			}
+			for _, run := range runs {
+				if run.Result != "passed" && (mode != "correction" || run.Command != commands[0]) {
+					t.Fatalf("run=%+v", run)
+				}
+			}
+		})
+	}
+}
+
 func TestSliceVerifierOrderAndEvidence(t *testing.T) {
 	t.Parallel()
 	root := sliceVerifierRoot(t)

@@ -23,11 +23,22 @@ type SliceVerificationRequest struct {
 	Verification  plan.Verification
 }
 
+// gateWorktreeObservation is in-memory diagnostic data, never persisted.
+type gateWorktreeObservation struct {
+	Index     int
+	Command   string
+	Paths     map[string]string
+	Untracked map[string]bool
+	Available bool
+}
+
 // SliceVerifier only executes declarations and returns observed evidence. It
 // does not persist lifecycle state, bind an agent session, or authorize commits.
 type SliceVerifier struct {
 	CommandRunner commandrunner.Runner
 	Now           func() time.Time
+	// ObserveWorktree is optional: nil disables observation; errors degrade to an unavailable observation.
+	ObserveWorktree func(ctx context.Context) (paths map[string]string, untracked map[string]bool, err error)
 }
 
 // SliceVerificationError presents bounded local gate diagnostics. Cause is for
@@ -51,14 +62,24 @@ func (e *SliceVerificationError) Error() string {
 func (e *SliceVerificationError) Unwrap() error { return e.Cause }
 
 func (v SliceVerifier) Verify(ctx context.Context, request SliceVerificationRequest) ([]plan.VerificationRun, error) {
-	return v.verify(ctx, request, sliceVerificationCommandTimeout)
+	runs, _, err := v.VerifyObserved(ctx, request)
+	return runs, err
+}
+
+func (v SliceVerifier) VerifyObserved(ctx context.Context, request SliceVerificationRequest) ([]plan.VerificationRun, []gateWorktreeObservation, error) {
+	return v.verifyObserved(ctx, request, sliceVerificationCommandTimeout)
 }
 
 // The duration seam is private and used only by short subprocess tests.
 func (v SliceVerifier) verify(ctx context.Context, request SliceVerificationRequest, timeout time.Duration) ([]plan.VerificationRun, error) {
+	runs, _, err := v.verifyObserved(ctx, request, timeout)
+	return runs, err
+}
+
+func (v SliceVerifier) verifyObserved(ctx context.Context, request SliceVerificationRequest, timeout time.Duration) ([]plan.VerificationRun, []gateWorktreeObservation, error) {
 	root, cwds, err := sliceVerificationDirectories(request)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if v.CommandRunner == nil {
 		v.CommandRunner = commandrunner.DefaultLocal
@@ -67,42 +88,56 @@ func (v SliceVerifier) verify(ctx context.Context, request SliceVerificationRequ
 		v.Now = time.Now
 	}
 	var runs []plan.VerificationRun
+	var observations []gateWorktreeObservation
+	observe := func(ctx context.Context, run plan.VerificationRun) {
+		if v.ObserveWorktree == nil {
+			return
+		}
+		paths, untracked, err := v.ObserveWorktree(ctx)
+		observation := gateWorktreeObservation{Index: run.CommandIndex, Command: run.Command}
+		if err == nil && ctx.Err() == nil {
+			observation.Paths, observation.Untracked, observation.Available = paths, untracked, true
+		}
+		observations = append(observations, observation)
+	}
 	for i, command := range request.Verification.Commands {
 		if err := ctx.Err(); err != nil {
-			return runs, sliceVerificationContextError(i+1, command, cwds[i], err)
+			return runs, observations, sliceVerificationContextError(i+1, command, cwds[i], err)
 		}
 		if err := sliceVerificationCheckCWD(i+1, command, cwds[i]); err != nil {
-			return runs, err
+			return runs, observations, err
 		}
 		gateCtx := commandrunner.WithVerificationCache(ctx, root)
 		run, cause := v.attempt(gateCtx, command, cwds[i], i+1, timeout)
 		runs = append(runs, run)
 		if run.Result == "passed" {
+			observe(gateCtx, run)
 			continue
 		}
 		if run.FailureKind == plan.FinalVerificationFailureKindInvalidCommand && ctx.Err() == nil {
 			candidate, ok := verification.MechanicalCorrection(root, verification.Run{Command: command, CWD: run.CWD, Details: run.Details})
 			if ok {
 				if err := ctx.Err(); err != nil {
-					return runs, sliceVerificationContextError(i+1, command, candidate.CWD, err)
+					return runs, observations, sliceVerificationContextError(i+1, command, candidate.CWD, err)
 				}
 				if err := sliceVerificationCheckCWD(i+1, candidate.Command, candidate.CWD); err != nil {
-					return runs, err
+					return runs, observations, err
 				}
 				run, cause = v.attempt(gateCtx, candidate.Command, candidate.CWD, i+1, timeout)
 				run.OriginalCommand = command
 				runs = append(runs, run)
 				if run.Result == "passed" {
+					observe(gateCtx, run)
 					continue
 				}
 			}
 		}
-		return runs, &SliceVerificationError{CommandIndex: run.CommandIndex, Command: run.Command, CWD: run.CWD, FailureKind: run.FailureKind, Details: run.Details, Cause: cause}
+		return runs, observations, &SliceVerificationError{CommandIndex: run.CommandIndex, Command: run.Command, CWD: run.CWD, FailureKind: run.FailureKind, Details: run.Details, Cause: cause}
 	}
 	if err := ctx.Err(); err != nil {
-		return runs, sliceVerificationContextError(0, "", root, err)
+		return runs, observations, sliceVerificationContextError(0, "", root, err)
 	}
-	return runs, nil
+	return runs, observations, nil
 }
 
 func (v SliceVerifier) attempt(ctx context.Context, command, cwd string, index int, timeout time.Duration) (plan.VerificationRun, error) {

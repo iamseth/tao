@@ -6,7 +6,28 @@ import (
 	"strings"
 )
 
-func describeVerificationBoundaryDrift(before, after verifiedCompletionInspection) string {
+// verificationDriftAttribution describes observation timing, not causation.
+func verificationDriftAttribution(path string, before map[string]string, observations []gateWorktreeObservation) string {
+	if len(observations) == 0 {
+		return "unattributed"
+	}
+	prior, present := before[path]
+	for i, observation := range observations {
+		if !observation.Available || observation.Index != i+1 {
+			return "unattributed"
+		}
+		record, exists := observation.Paths[path]
+		if exists != present || record != prior {
+			command := verificationPresentation(observation.Command, 512)
+			command = strings.NewReplacer("\n", `\n`, "\t", `\t`).Replace(command)
+			return fmt.Sprintf("first observed after gate %d: %s", observation.Index, command)
+		}
+		prior, present = record, exists
+	}
+	return "after gates"
+}
+
+func describeVerificationBoundaryDrift(before, after verifiedCompletionInspection, observations []gateWorktreeObservation) string {
 	var out strings.Builder
 	out.WriteString("slice verification boundary changed after gates passed; no intent recorded\n")
 	for _, field := range []struct{ name, before, after string }{
@@ -71,7 +92,7 @@ func describeVerificationBoundaryDrift(before, after verifiedCompletionInspectio
 				// those too so a filename cannot forge another listing entry.
 				presented := verificationPresentation(path, 512)
 				presented = strings.NewReplacer("\n", `\n`, "\t", `\t`).Replace(presented)
-				fmt.Fprintf(&out, "  %s%s\n", presented, marker)
+				fmt.Fprintf(&out, "  %s%s — %s\n", presented, marker, verificationDriftAttribution(path, before.paths, observations))
 			}
 			if extra := len(category.paths) - 20; extra > 0 {
 				fmt.Fprintf(&out, "  ... and %d more\n", extra)
@@ -79,6 +100,7 @@ func describeVerificationBoundaryDrift(before, after verifiedCompletionInspectio
 		}
 	}
 	out.WriteString("Next: inspect the changes before retrying tao slice-complete; timing alone does not identify which command or process changed the boundary. ")
+	out.WriteString("A gate annotation records the first gate after which the change was observed; it is not proof that the gate caused it. ")
 	if trackedDrift {
 		out.WriteString("tracked files changed during verification; preserve intentional edits. ")
 	}

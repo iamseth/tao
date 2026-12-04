@@ -870,7 +870,13 @@ side effects must:
 See the [verification contract](plan-format.md#observed-slice-verification) for
 gate authority, boundary checks, side-effect handling, and environment guarantees.
 A drift report is an observation, not proof that the gate caused the change:
-inspect reported paths and preserve intentional work before retrying.
+each path carries a `first observed after gate N` annotation naming the gate index
+and command, or `after gates` or `unattributed` when appropriate. This records
+first observation, not causation; per-gate observations stay in memory and are
+never persisted. Use the report on the first attempt to correct the declared
+command through the amendment workflow or file `tao slice-blocked` with
+`--invalid-command` and `--corrected-command`, without a diagnostic resume.
+Inspect reported paths and preserve intentional work before retrying.
 
 **Choose the run size:**
 

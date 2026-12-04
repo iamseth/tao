@@ -1025,7 +1025,7 @@ func TestCompleteVerifiedCacheExclusion(t *testing.T) {
 	testenv.SkipIfShort(t)
 	setupVerificationIdentityTools(t)
 	t.Setenv("GOLANGCI_LINT_CACHE", t.TempDir())
-	for _, mode := range []string{"no ignore rule", "ignored tao", "unrelated file", "nested untracked", "tracked changed", "tracked vanished"} {
+	for _, mode := range []string{"no ignore rule", "ignored tao", "unrelated file", "nested untracked", "tracked changed", "tracked vanished", "second gate"} {
 		t.Run(mode, func(t *testing.T) {
 			command := `printf 'cache contents' > "$GOLANGCI_LINT_CACHE/entry"`
 			dirt := ""
@@ -1034,6 +1034,9 @@ func TestCompleteVerifiedCacheExclusion(t *testing.T) {
 			}
 			wantDrift := "appeared:\n  unrelated.txt (untracked)"
 			switch mode {
+			case "second gate":
+				dirt = "unrelated.txt"
+				command += "; touch " + dirt
 			case "unrelated file":
 				command += "; touch " + dirt
 			case "nested untracked":
@@ -1049,7 +1052,13 @@ func TestCompleteVerifiedCacheExclusion(t *testing.T) {
 				command += "; rm binary.dat"
 				wantDrift = "vanished:\n  binary.dat"
 			}
-			request := verifiedCompletionFixture(t, CommitPolicySlice, command)
+			commands := []string{command}
+			gateIndex := 1
+			if mode == "second gate" {
+				commands = []string{"true", command}
+				gateIndex = 2
+			}
+			request := verifiedCompletionFixture(t, CommitPolicySlice, commands...)
 			root := request.Record.Detail().Slices.Slices[0].ExecutionRoot
 			if mode == "ignored tao" {
 				if err := os.WriteFile(filepath.Join(root, ".gitignore"), []byte(".tao/\n"), 0600); err != nil {
@@ -1077,6 +1086,11 @@ func TestCompleteVerifiedCacheExclusion(t *testing.T) {
 				if !strings.Contains(err.Error(), wantDrift) || !strings.Contains(err.Error(), "no intent recorded") {
 					t.Fatalf("missing drift diagnostic %q: %v", wantDrift, err)
 				}
+				annotation := fmt.Sprintf(" — first observed after gate %d: printf", gateIndex)
+				if strings.Count(err.Error(), annotation) != 1 {
+					t.Fatalf("missing or duplicate gate annotation %q: %v", annotation, err)
+				}
+				t.Log(err)
 				status := runCommitTestGitOutput(t, root, "status", "--porcelain", "--untracked-files=all")
 				if !strings.Contains(status, dirt) || strings.Contains(status, "golangci-lint") {
 					t.Fatalf("unexpected visible dirt: %s", status)
@@ -1211,7 +1225,7 @@ func TestDescribeVerificationBoundaryDriftGuidance(t *testing.T) {
 					after.untracked["output"] = true
 				}
 			}
-			got := describeVerificationBoundaryDrift(before, after)
+			got := describeVerificationBoundaryDrift(before, after, nil)
 			for text, want := range map[string]bool{
 				"tracked files changed during verification":     mode == "tracked" || mode == "mixed",
 				"Untracked paths changed during verification":   mode == "untracked" || mode == "mixed",
@@ -1254,10 +1268,10 @@ func TestDescribeVerificationBoundaryDrift(t *testing.T) {
 	after.paths["appeared/00\n\x1b\t"] = "new"
 	before.paths["unchanged"] = "same"
 	after.paths["unchanged"] = "same"
-	got := describeVerificationBoundaryDrift(before, after)
+	got := describeVerificationBoundaryDrift(before, after, nil)
 	for _, want := range []string{
 		"branch changed\n", "appeared:\n", "changed:\n", "vanished:\n",
-		"  appeared/00 (untracked)\n", "  ... and 4 more\n",
+		"  appeared/00 (untracked) — unattributed\n", "  ... and 4 more\n",
 		`appeared/00\n�\t`, "Next:",
 	} {
 		if !strings.Contains(got, want) {
@@ -1276,6 +1290,41 @@ func TestDescribeVerificationBoundaryDrift(t *testing.T) {
 		if strings.Index(got, prefix+"01") > strings.Index(got, prefix+"02") {
 			t.Errorf("unsorted category %s", prefix)
 		}
+	}
+}
+
+func TestDescribeVerificationBoundaryDriftAttribution(t *testing.T) {
+	t.Parallel()
+	before := verifiedCompletionInspection{paths: map[string]string{"path": "old"}}
+	after := verifiedCompletionInspection{
+		verifiedCompletionBoundary: verifiedCompletionBoundary{fingerprint: "new"},
+		paths:                      map[string]string{"path": "new"},
+	}
+	for _, tc := range []struct {
+		name         string
+		observations []gateWorktreeObservation
+		want         string
+	}{
+		{"first", []gateWorktreeObservation{{Index: 1, Command: "first\n\tcommand", Available: true, Paths: after.paths}}, `first observed after gate 1: first\n\tcommand`},
+		{"second", []gateWorktreeObservation{{Index: 1, Available: true, Paths: before.paths}, {Index: 2, Command: "second", Available: true, Paths: after.paths}}, "first observed after gate 2: second"},
+		{"after", []gateWorktreeObservation{{Index: 1, Available: true, Paths: before.paths}}, "after gates"},
+		{"unavailable", []gateWorktreeObservation{{Index: 1}, {Index: 2, Available: true, Paths: after.paths}}, "unattributed"},
+		{"missing", []gateWorktreeObservation{{Index: 2, Available: true, Paths: after.paths}}, "unattributed"},
+		{"none", nil, "unattributed"},
+		{"deleted then recreated", []gateWorktreeObservation{{Index: 1, Command: "delete", Available: true, Paths: map[string]string{"path": "deleted"}}, {Index: 2, Available: true, Paths: after.paths}}, "first observed after gate 1: delete"},
+		{"absent", []gateWorktreeObservation{{Index: 1, Command: "remove", Available: true}}, "first observed after gate 1: remove"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got := describeVerificationBoundaryDrift(before, after, tc.observations)
+			for _, want := range []string{
+				"  path — " + tc.want + "\n",
+				"timing alone does not identify which command or process changed the boundary. A gate annotation records the first gate after which the change was observed; it is not proof that the gate caused it.",
+			} {
+				if !strings.Contains(got, want) {
+					t.Errorf("missing %q: %s", want, got)
+				}
+			}
+		})
 	}
 }
 

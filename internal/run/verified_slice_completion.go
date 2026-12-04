@@ -106,7 +106,14 @@ func (s SliceCompletionService) CompleteVerified(ctx context.Context, request Sl
 	if _, err := rand.Read(id); err != nil {
 		return fmt.Errorf("create verification attempt identity: %w", err)
 	}
-	runs, gateErr := (SliceVerifier{CommandRunner: s.CommandRunner}).Verify(commandrunner.WithGateEnv(ctx, pins), SliceVerificationRequest{ExecutionRoot: before.root, Verification: declaration})
+	verifier := SliceVerifier{
+		CommandRunner: s.CommandRunner,
+		ObserveWorktree: func(ctx context.Context) (map[string]string, map[string]bool, error) {
+			_, paths, untracked, err := captureVerifiedWorktree(ctx, gitops.NewClient(before.root, s.CommandRunner))
+			return paths, untracked, err
+		},
+	}
+	runs, observations, gateErr := verifier.VerifyObserved(commandrunner.WithGateEnv(ctx, pins), SliceVerificationRequest{ExecutionRoot: before.root, Verification: declaration})
 	snapshot := plan.SliceVerificationSnapshot{
 		Version: plan.SliceVerificationSnapshotVersion, AttemptID: hex.EncodeToString(id),
 		ExecutionRoot: before.root, StartingBranch: before.branch, StartingHead: before.head,
@@ -149,7 +156,7 @@ func (s SliceCompletionService) CompleteVerified(ctx context.Context, request Sl
 		return err
 	}
 	if before.verifiedCompletionBoundary != after.verifiedCompletionBoundary {
-		return errors.New(describeVerificationBoundaryDrift(before, after))
+		return errors.New(describeVerificationBoundaryDrift(before, after, observations))
 	}
 	current := completionSlice(request.Record.Detail(), request.SliceID)
 	if !reflect.DeepEqual(current.VerificationAttempt, &snapshot) {
