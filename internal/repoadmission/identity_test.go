@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/iamseth/tao/internal/testenv"
@@ -61,5 +62,32 @@ func TestIdentityRejectsInvalidOutput(t *testing.T) {
 		if _, err := identity(context.Background(), "root"); err == nil {
 			t.Fatalf("accepted %q", output)
 		}
+	}
+}
+
+func TestIdentityGitDropsAmbientGitSelectors(t *testing.T) {
+	testenv.SkipIfShort(t)
+	root := newRepo(t)
+	other := newRepo(t)
+	// An ambient GIT_DIR pointing at an unrelated repository must not redirect
+	// identity lookup away from root.
+	t.Setenv("GIT_DIR", filepath.Join(other, ".git"))
+	output, err := identityGit(context.Background(), root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	actual, err := filepath.EvalSymlinks(strings.TrimSuffix(string(output), "\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	expected, err := filepath.EvalSymlinks(filepath.Join(root, ".git"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if actual != expected {
+		t.Fatalf("identityGit followed GIT_DIR: got %s, want %s", actual, expected)
+	}
+	if _, err := identity(context.Background(), t.TempDir()); err == nil || !strings.HasPrefix(err.Error(), "repository admission: resolve Git common directory: ") {
+		t.Fatalf("non-repository root: got %v, want wrapped resolve error", err)
 	}
 }

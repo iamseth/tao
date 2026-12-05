@@ -12,6 +12,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/iamseth/tao/internal/agent"
+	"github.com/iamseth/tao/internal/commandrunner"
 	"github.com/iamseth/tao/internal/plan"
 	"github.com/iamseth/tao/prompts"
 )
@@ -73,6 +74,9 @@ type GuardedSingleIntegrationReviewer struct {
 	Recorder SingleResolutionRecorder
 	Agent    SingleMergeAgent
 	Now      func() time.Time
+	// Runner executes the fixed Git boundary snapshot command; nil means
+	// commandrunner.DefaultLocal.
+	Runner commandrunner.Runner
 }
 
 func (r GuardedSingleIntegrationReviewer) ReviewResolvedIntegration(ctx context.Context, request SingleReviewRequest) (result SingleReviewResult, err error) {
@@ -144,7 +148,7 @@ func (r GuardedSingleIntegrationReviewer) ReviewResolvedIntegration(ctx context.
 		return result, fmt.Errorf("%w: snapshot reviewer drift boundary: %w", ErrSingleReviewRejected, err)
 	}
 	defer boundary.cleanup()
-	gitBoundary, err := snapshotGitSessionBoundary(ctx, r.Git.Root())
+	gitBoundary, err := snapshotGitSessionBoundary(ctx, r.Runner, r.Git.Root())
 	if err != nil {
 		return result, fmt.Errorf("%w: snapshot Git metadata and refs: %w", ErrSingleReviewRejected, err)
 	}

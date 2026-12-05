@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/iamseth/tao/internal/commandrunner"
 	"github.com/iamseth/tao/internal/gitops"
 	"github.com/iamseth/tao/internal/plan"
 	"github.com/iamseth/tao/prompts"
@@ -142,6 +143,9 @@ type GuardedSingleConflictResolver struct {
 	Recorder SingleResolutionRecorder
 	Agent    SingleMergeAgent
 	Now      func() time.Time
+	// Runner executes the fixed Git boundary and check-attr commands; nil
+	// means commandrunner.DefaultLocal.
+	Runner commandrunner.Runner
 }
 
 func (r GuardedSingleConflictResolver) ResolveConflict(ctx context.Context, request SingleResolutionRequest) (result SingleResolutionResult, err error) {
@@ -233,7 +237,7 @@ func (r GuardedSingleConflictResolver) ResolveConflict(ctx context.Context, requ
 	if err != nil {
 		return reject(result, request.Intent, fmt.Errorf("fingerprint prepared conflict: %w", err))
 	}
-	initialMarkerSizes, err := effectiveConflictMarkerSizes(ctx, r.Git.Root(), conflictFiles)
+	initialMarkerSizes, err := effectiveConflictMarkerSizes(ctx, r.Runner, r.Git.Root(), conflictFiles)
 	if err != nil {
 		return reject(result, request.Intent, fmt.Errorf("capture prepared conflict-marker sizes: %w", err))
 	}
@@ -253,7 +257,7 @@ func (r GuardedSingleConflictResolver) ResolveConflict(ctx context.Context, requ
 		return reject(result, request.Intent, fmt.Errorf("render resolution prompt: %w", err))
 	}
 
-	gitBoundary, err := snapshotGitSessionBoundary(ctx, r.Git.Root())
+	gitBoundary, err := snapshotGitSessionBoundary(ctx, r.Runner, r.Git.Root())
 	if err != nil {
 		return reject(result, request.Intent, fmt.Errorf("snapshot Git metadata and refs: %w", err))
 	}
@@ -474,7 +478,7 @@ func (r GuardedSingleConflictResolver) SettleResolved(ctx context.Context, reque
 	markerPaths := append(append([]string(nil), changes.markerScanPaths...), presentMarkerScanPaths(r.Git.Root(), resolution.ConflictFiles)...)
 	sort.Strings(markerPaths)
 	markerPaths = slices.Compact(markerPaths)
-	indexedMarkerSizes, err := cachedConflictMarkerSizes(ctx, r.Git.Root(), resolution.ConflictFiles)
+	indexedMarkerSizes, err := cachedConflictMarkerSizes(ctx, r.Runner, r.Git.Root(), resolution.ConflictFiles)
 	if err != nil {
 		return settlement, r.settlementReject(ctx, request.Intent, boundary, fmt.Errorf("inspect prepared conflict-marker sizes: %w", err))
 	}

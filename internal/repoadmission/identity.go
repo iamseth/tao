@@ -3,23 +3,20 @@ package repoadmission
 import (
 	"context"
 	"fmt"
-	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
+
+	"github.com/iamseth/tao/internal/commandrunner"
+	"github.com/iamseth/tao/internal/gitops"
 )
 
 // identityGit is separate from operation runners: identity lookup must not alter
 // consumer command sequences. Tests may replace it when no lookup is running.
 var identityGit = func(ctx context.Context, root string) ([]byte, error) {
-	cmd := exec.CommandContext(ctx, "git", "-C", root, "rev-parse", "--path-format=absolute", "--git-common-dir") // #nosec G204 -- fixed read-only command; root is a separate -C argument, not shell input.
 	// Ambient Git selectors must not redirect admission to a different repository.
-	for _, entry := range os.Environ() {
-		if !strings.HasPrefix(entry, "GIT_") {
-			cmd.Env = append(cmd.Env, entry)
-		}
-	}
-	return cmd.Output()
+	ctx = commandrunner.WithoutEnvPrefixes(ctx, "GIT_")
+	stdout, _, err := gitops.RunFixed(ctx, nil, root, nil, "rev-parse", "--path-format=absolute", "--git-common-dir")
+	return []byte(stdout), err
 }
 
 func identity(ctx context.Context, root string) (string, error) {

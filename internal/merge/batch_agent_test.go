@@ -1305,7 +1305,7 @@ func TestConflictMarkerPathsEnforcesAggregateByteLimit(t *testing.T) {
 		paths = append(paths, path)
 	}
 
-	_, err := conflictMarkerPaths(context.Background(), root, paths)
+	_, err := conflictMarkerPaths(context.Background(), nil, root, paths)
 	if err == nil || !strings.Contains(err.Error(), "aggregate scan limit") {
 		t.Fatalf("aggregate marker scan did not fail closed: %v", err)
 	}

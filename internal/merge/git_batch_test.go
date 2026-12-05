@@ -59,15 +59,15 @@ func TestGitBoundaryDirsMatchesSeparateResolution(t *testing.T) {
 	fixture := newRealGitWorktree(t)
 	ctx := context.Background()
 	for _, root := range []string{fixture.repoRoot, fixture.worktreePath} {
-		gitDir, commonDir, err := gitBoundaryDirs(ctx, root)
+		gitDir, commonDir, err := gitBoundaryDirs(ctx, nil, root)
 		if err != nil {
 			t.Fatal(err)
 		}
-		wantGitDir, err := gitBoundaryPath(ctx, root, "--absolute-git-dir")
+		wantGitDir, err := gitBoundaryPath(ctx, nil, root, "--absolute-git-dir")
 		if err != nil {
 			t.Fatal(err)
 		}
-		wantCommonDir, err := gitBoundaryPath(ctx, root, "--path-format=absolute", "--git-common-dir")
+		wantCommonDir, err := gitBoundaryPath(ctx, nil, root, "--path-format=absolute", "--git-common-dir")
 		if err != nil {
 			t.Fatal(err)
 		}

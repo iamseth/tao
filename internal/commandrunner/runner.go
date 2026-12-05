@@ -7,6 +7,7 @@ import (
 	"maps"
 	"os"
 	"os/exec"
+	"slices"
 	"strings"
 	"time"
 
@@ -29,6 +30,29 @@ func WithGateEnv(ctx context.Context, pins map[string]string) context.Context {
 	return context.WithValue(ctx, gateEnvKey{}, maps.Clone(pins))
 }
 
+type stdinKey struct{}
+
+// WithStdin carries a child stdin reader on the context so Runner's signature
+// stays fixed for every fake; DefaultLocal connects it to the child process.
+func WithStdin(ctx context.Context, stdin io.Reader) context.Context {
+	return context.WithValue(ctx, stdinKey{}, stdin)
+}
+
+// Stdin returns the context-carried child stdin reader, or nil when unset.
+func Stdin(ctx context.Context) io.Reader {
+	stdin, _ := ctx.Value(stdinKey{}).(io.Reader)
+	return stdin
+}
+
+type envPrefixesKey struct{}
+
+// WithoutEnvPrefixes makes DefaultLocal drop every inherited environment
+// entry whose key starts with one of prefixes (for example "GIT_"). Gate pins
+// from WithGateEnv are applied afterwards and are therefore never dropped.
+func WithoutEnvPrefixes(ctx context.Context, prefixes ...string) context.Context {
+	return context.WithValue(ctx, envPrefixesKey{}, slices.Clone(prefixes))
+}
+
 // DefaultLocal executes commands on the local machine.
 func DefaultLocal(ctx context.Context, cwd string, name string, args []string, stdout io.Writer, stderr io.Writer) error {
 	cmd := exec.CommandContext(ctx, name, args...) // #nosec G204 -- callers provide explicit command names and arguments.
@@ -41,6 +65,11 @@ func DefaultLocal(ctx context.Context, cwd string, name string, args []string, s
 	if err != nil {
 		return err
 	}
+	// Ordering: the owner token and context-named prefixes are dropped from
+	// the inherited environment first, then gate pins are applied, so a pin
+	// always wins over a dropped prefix.
+	prefixes, _ := ctx.Value(envPrefixesKey{}).([]string)
+	environ = withoutEnvPrefixes(environ, prefixes)
 	pins, _ := ctx.Value(gateEnvKey{}).(map[string]string)
 	cmd.Env, err = gateenv.Apply(environ, pins)
 	if err != nil {
@@ -54,9 +83,29 @@ func DefaultLocal(ctx context.Context, cwd string, name string, args []string, s
 	// which holds a copy of the pipe until it execs; under heavy process load
 	// that window exceeded 100ms and failed ordinary Git queries.
 	cmd.WaitDelay = time.Second
+	if stdin := Stdin(ctx); stdin != nil {
+		cmd.Stdin = stdin
+	}
 	cmd.Stdout = stdout
 	cmd.Stderr = stderr
 	return cmd.Run()
+}
+
+func withoutEnvPrefixes(environ []string, prefixes []string) []string {
+	if len(prefixes) == 0 {
+		return environ
+	}
+	filtered := make([]string, 0, len(environ))
+	for _, entry := range environ {
+		key, _, _ := strings.Cut(entry, "=")
+		dropped := slices.ContainsFunc(prefixes, func(prefix string) bool {
+			return strings.HasPrefix(key, prefix)
+		})
+		if !dropped {
+			filtered = append(filtered, entry)
+		}
+	}
+	return filtered
 }
 
 func withoutSliceCompletionOwner(environ []string) []string {

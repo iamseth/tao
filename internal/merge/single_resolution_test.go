@@ -1757,7 +1757,7 @@ func TestGitSessionBoundaryDetectsAndPreservesNestedGitControlDrift(t *testing.T
 	runRealGit(t, embeddedRoot, "add", "tracked.txt")
 	runRealGit(t, embeddedRoot, "commit", "-m", "initial embedded repository")
 
-	boundary, err := snapshotGitSessionBoundary(context.Background(), fixture.repoRoot)
+	boundary, err := snapshotGitSessionBoundary(context.Background(), nil, fixture.repoRoot)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1934,7 +1934,7 @@ func TestGuardedSingleConflictResolverRollsBackCreatedUnsupportedNestedGitContro
 
 func TestGitSessionBoundaryRemovesOnlyTransactionCreatedNestedControl(t *testing.T) {
 	fixture := newRealGitWorktree(t)
-	boundary, err := snapshotGitSessionBoundary(context.Background(), fixture.repoRoot)
+	boundary, err := snapshotGitSessionBoundary(context.Background(), nil, fixture.repoRoot)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1974,7 +1974,7 @@ func TestGitSessionBoundaryLeavesObjectModesUnchangedAfterInterruption(t *testin
 		// boundary snapshot; its temporary home lives under the parent's TMPDIR.
 		assertEffectiveGitSettings(t, root)
 		ready := os.Getenv(interruptedGitBoundaryReadyEnv)
-		boundary, err := snapshotGitSessionBoundary(context.Background(), root)
+		boundary, err := snapshotGitSessionBoundary(context.Background(), nil, root)
 		// Publish complete messages so the parent cannot observe an empty file
 		// between creation and writing and mistake it for a helper failure.
 		message := "ready"
@@ -2050,14 +2050,14 @@ func TestOverlappingGitSessionBoundariesLeaveSharedObjectModesUnchanged(t *testi
 
 	fixture := newRealGitWorktree(t)
 	paths, before := objectModeProbe(t, fixture.repoRoot)
-	first, err := snapshotGitSessionBoundary(context.Background(), fixture.repoRoot)
+	first, err := snapshotGitSessionBoundary(context.Background(), nil, fixture.repoRoot)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer first.cleanup()
 	assertObjectModes(t, paths, before, "during first session")
 
-	second, err := snapshotGitSessionBoundary(context.Background(), fixture.worktreePath)
+	second, err := snapshotGitSessionBoundary(context.Background(), nil, fixture.worktreePath)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -2072,7 +2072,7 @@ func TestOverlappingGitSessionBoundariesLeaveSharedObjectModesUnchanged(t *testi
 
 func objectModeProbe(t *testing.T, root string) ([]string, map[string]os.FileMode) {
 	t.Helper()
-	objectRoot, err := gitBoundaryPath(context.Background(), root, "--path-format=absolute", "--git-common-dir")
+	objectRoot, err := gitBoundaryPath(context.Background(), nil, root, "--path-format=absolute", "--git-common-dir")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -2235,7 +2235,7 @@ func runConfinedObjectMutation(ctx context.Context, root, objectRoot, historical
 
 func historicalObjectPath(t *testing.T, root, head string) (string, string) {
 	t.Helper()
-	objectRoot, err := gitBoundaryPath(context.Background(), root, "--path-format=absolute", "--git-common-dir")
+	objectRoot, err := gitBoundaryPath(context.Background(), nil, root, "--path-format=absolute", "--git-common-dir")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -2320,7 +2320,7 @@ func TestGuardedSingleConflictResolverPreservesConcurrentLinkedCheckoutEdits(t *
 
 func TestGitSessionBoundaryResolvesLinkedWorktreeGitdir(t *testing.T) {
 	fixture := newRealGitWorktree(t)
-	boundary, err := snapshotGitSessionBoundary(context.Background(), fixture.worktreePath)
+	boundary, err := snapshotGitSessionBoundary(context.Background(), nil, fixture.worktreePath)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -2450,7 +2450,7 @@ func configureSingleAgentIgnoredPaths(t *testing.T, root string, paths ...string
 
 func realGitAdminDir(t *testing.T, root string) string {
 	t.Helper()
-	path, err := gitBoundaryPath(context.Background(), root, "--absolute-git-dir")
+	path, err := gitBoundaryPath(context.Background(), nil, root, "--absolute-git-dir")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -2459,7 +2459,7 @@ func realGitAdminDir(t *testing.T, root string) string {
 
 func realGitRefLockPath(t *testing.T, root, branch string) string {
 	t.Helper()
-	commonDir, err := gitBoundaryPath(context.Background(), root, "--path-format=absolute", "--git-common-dir")
+	commonDir, err := gitBoundaryPath(context.Background(), nil, root, "--path-format=absolute", "--git-common-dir")
 	if err != nil {
 		t.Fatal(err)
 	}

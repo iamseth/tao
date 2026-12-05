@@ -1,6 +1,7 @@
 package merge
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -9,7 +10,6 @@ import (
 	"io"
 	"io/fs"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"reflect"
 	"slices"
@@ -17,6 +17,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/iamseth/tao/internal/commandrunner"
+	"github.com/iamseth/tao/internal/gitops"
 	"github.com/iamseth/tao/internal/workspace"
 )
 
@@ -148,6 +150,7 @@ type linkedCheckoutSnapshot struct {
 }
 
 type gitSessionBoundary struct {
+	runner                  commandrunner.Runner
 	root                    string
 	gitDir                  string
 	commonDir               string
@@ -183,12 +186,12 @@ func (s gitSessionBoundary) protectedGitWritePaths() []string {
 	return paths
 }
 
-func snapshotGitSessionBoundary(ctx context.Context, root string) (snapshot gitSessionBoundary, err error) {
+func snapshotGitSessionBoundary(ctx context.Context, runner commandrunner.Runner, root string) (snapshot gitSessionBoundary, err error) {
 	root, err = filepath.Abs(root)
 	if err != nil {
 		return snapshot, fmt.Errorf("resolve worktree root: %w", err)
 	}
-	gitDir, commonDir, err := gitBoundaryDirs(ctx, root)
+	gitDir, commonDir, err := gitBoundaryDirs(ctx, runner, root)
 	if err != nil {
 		return snapshot, err
 	}
@@ -208,7 +211,7 @@ func snapshotGitSessionBoundary(ctx context.Context, root string) (snapshot gitS
 		return snapshot, fmt.Errorf("create Git metadata backing: %w", err)
 	}
 	snapshot = gitSessionBoundary{
-		root: root, gitDir: gitDir, commonDir: commonDir, scopes: scopes,
+		runner: runner, root: root, gitDir: gitDir, commonDir: commonDir, scopes: scopes,
 		metadata:       make(map[string]worktreePathState),
 		nestedControls: make(map[string]worktreePathState),
 		backing:        backing,
@@ -239,7 +242,7 @@ func snapshotGitSessionBoundary(ctx context.Context, root string) (snapshot gitS
 		}
 		snapshot.metadata[path] = state
 	}
-	checkoutRoots, err := linkedCheckoutRoots(ctx, root)
+	checkoutRoots, err := linkedCheckoutRoots(ctx, runner, root)
 	if err != nil {
 		return snapshot, err
 	}
@@ -281,7 +284,7 @@ func snapshotGitSessionBoundary(ctx context.Context, root string) (snapshot gitS
 		}
 		snapshot.nestedControls[filepath.ToSlash(rel)] = state
 	}
-	snapshot.refs, err = snapshotAllGitRefs(ctx, root)
+	snapshot.refs, err = snapshotAllGitRefs(ctx, runner, root)
 	if err != nil {
 		return snapshot, err
 	}
@@ -336,8 +339,8 @@ func snapshotLinkedCheckoutFilesystems(ctx context.Context, integrationRoot stri
 	return snapshots, nil
 }
 
-func linkedCheckoutRoots(ctx context.Context, root string) ([]string, error) {
-	output, err := runGitBoundaryCommand(ctx, root, "worktree", "list", "--porcelain", "-z")
+func linkedCheckoutRoots(ctx context.Context, runner commandrunner.Runner, root string) ([]string, error) {
+	output, err := runGitBoundaryCommand(ctx, runner, root, "worktree", "list", "--porcelain", "-z")
 	if err != nil {
 		return nil, fmt.Errorf("list linked checkouts: %w", err)
 	}
@@ -487,8 +490,8 @@ func snapshotCheckoutPathStates(ctx context.Context, root string, excludedRoots 
 	return states, err
 }
 
-func gitBoundaryPath(ctx context.Context, root string, args ...string) (string, error) {
-	output, err := runGitBoundaryCommand(ctx, root, append([]string{"rev-parse"}, args...)...)
+func gitBoundaryPath(ctx context.Context, runner commandrunner.Runner, root string, args ...string) (string, error) {
+	output, err := runGitBoundaryCommand(ctx, runner, root, append([]string{"rev-parse"}, args...)...)
 	if err != nil {
 		return "", err
 	}
@@ -501,8 +504,8 @@ func gitBoundaryPath(ctx context.Context, root string, args ...string) (string, 
 
 // gitBoundaryDirs resolves the active and common Git directories with one Git
 // process, applying gitBoundaryPath's absolute-path handling to each.
-func gitBoundaryDirs(ctx context.Context, root string) (gitDir, commonDir string, err error) {
-	output, err := runGitBoundaryCommand(ctx, root, "rev-parse", "--absolute-git-dir", "--path-format=absolute", "--git-common-dir")
+func gitBoundaryDirs(ctx context.Context, runner commandrunner.Runner, root string) (gitDir, commonDir string, err error) {
+	output, err := runGitBoundaryCommand(ctx, runner, root, "rev-parse", "--absolute-git-dir", "--path-format=absolute", "--git-common-dir")
 	if err != nil {
 		return "", "", fmt.Errorf("resolve gitdirs: %w", err)
 	}
@@ -521,14 +524,21 @@ func gitBoundaryDirs(ctx context.Context, root string) (gitDir, commonDir string
 	return dirs[0], dirs[1], nil
 }
 
-func runGitBoundaryCommand(ctx context.Context, root string, args ...string) (string, error) {
-	commandArgs := append([]string{"-C", root}, args...)
-	cmd := exec.CommandContext(ctx, "git", commandArgs...) //nolint:gosec // fixed Git executable and internally constructed boundary arguments.
-	output, err := cmd.CombinedOutput()
-	if err != nil {
-		return "", fmt.Errorf("git %s: %w: %s", strings.Join(args, " "), err, strings.TrimSpace(string(output)))
+// runGitBoundaryCommand runs one fixed Git boundary command through runner
+// (commandrunner.DefaultLocal when nil). Both streams share one buffer so the
+// failure text matches the former CombinedOutput shape byte for byte.
+func runGitBoundaryCommand(ctx context.Context, runner commandrunner.Runner, root string, args ...string) (string, error) {
+	if runner == nil {
+		runner = commandrunner.DefaultLocal
 	}
-	return string(output), nil
+	var combined bytes.Buffer
+	combinedRunner := func(ctx context.Context, cwd string, name string, args []string, _ io.Writer, _ io.Writer) error {
+		return runner(ctx, cwd, name, args, &combined, &combined)
+	}
+	if _, _, err := gitops.RunFixed(ctx, combinedRunner, root, nil, args...); err != nil {
+		return "", fmt.Errorf("git %s: %w: %s", strings.Join(args, " "), err, strings.TrimSpace(combined.String()))
+	}
+	return combined.String(), nil
 }
 
 func gitMetadataPaths(ctx context.Context, boundary gitSessionBoundary) ([]string, error) {
@@ -600,8 +610,8 @@ func gitMetadataScopePaths(ctx context.Context, scopes []gitMetadataScope, commo
 	return paths, nil
 }
 
-func snapshotAllGitRefs(ctx context.Context, root string) (map[string]gitRefState, error) {
-	output, err := runGitBoundaryCommand(ctx, root, "for-each-ref", "--format=%(refname)%09%(objectname)%09%(symref)")
+func snapshotAllGitRefs(ctx context.Context, runner commandrunner.Runner, root string) (map[string]gitRefState, error) {
+	output, err := runGitBoundaryCommand(ctx, runner, root, "for-each-ref", "--format=%(refname)%09%(objectname)%09%(symref)")
 	if err != nil {
 		return nil, fmt.Errorf("snapshot all refs: %w", err)
 	}
@@ -672,7 +682,7 @@ func compareGitSessionBoundaryExceptNested(ctx context.Context, before gitSessio
 			}
 		}
 	}
-	afterRefs, refsErr := snapshotAllGitRefs(ctx, before.root)
+	afterRefs, refsErr := snapshotAllGitRefs(ctx, before.runner, before.root)
 	if refsErr == nil && !reflect.DeepEqual(before.refs, afterRefs) {
 		refsErr = errors.New("git ref set changed outside Tao's mutation authority; preserving current refs")
 	}

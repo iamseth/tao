@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"slices"
 	"sort"
@@ -18,6 +17,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/iamseth/tao/internal/commandrunner"
 	commitpkg "github.com/iamseth/tao/internal/commit"
 	"github.com/iamseth/tao/internal/gitops"
 	"github.com/iamseth/tao/internal/plan"
@@ -921,7 +921,7 @@ func validateAgentEditsAtMarkerSizes(ctx context.Context, root string, changedPa
 	if len(changedPaths) == 0 {
 		return agentEditValidation{issue: agentEditIssueNoChanges}
 	}
-	markerPaths, err := conflictMarkerPathsAtSizes(ctx, root, markerScanPaths, originalMarkerSizes)
+	markerPaths, err := conflictMarkerPathsAtSizes(ctx, nil, root, markerScanPaths, originalMarkerSizes)
 	if err != nil {
 		return agentEditValidation{issue: agentEditIssueUnscannablePaths, markerPaths: markerPaths, scanErr: err}
 	}
@@ -939,16 +939,16 @@ const (
 )
 
 func conflictMarkersRemain(root string, paths []string) bool {
-	found, err := conflictMarkerPaths(context.Background(), root, paths)
+	found, err := conflictMarkerPaths(context.Background(), nil, root, paths)
 	return err != nil || len(found) > 0
 }
 
-func conflictMarkerPaths(ctx context.Context, root string, paths []string) ([]string, error) {
-	return conflictMarkerPathsAtSizes(ctx, root, paths, nil)
+func conflictMarkerPaths(ctx context.Context, runner commandrunner.Runner, root string, paths []string) ([]string, error) {
+	return conflictMarkerPathsAtSizes(ctx, runner, root, paths, nil)
 }
 
-func conflictMarkerPathsAtSizes(ctx context.Context, root string, paths []string, originalMarkerSizes map[string]int) ([]string, error) {
-	markerSizes, err := effectiveConflictMarkerSizes(ctx, root, paths)
+func conflictMarkerPathsAtSizes(ctx context.Context, runner commandrunner.Runner, root string, paths []string, originalMarkerSizes map[string]int) ([]string, error) {
+	markerSizes, err := effectiveConflictMarkerSizes(ctx, runner, root, paths)
 	if err != nil {
 		return nil, err
 	}
@@ -1006,15 +1006,18 @@ func conflictMarkerPathsAtSizes(ctx context.Context, root string, paths []string
 	return found, nil
 }
 
-func effectiveConflictMarkerSizes(ctx context.Context, root string, paths []string) ([]int, error) {
-	return effectiveConflictMarkerSizesFrom(ctx, root, paths, false)
+func effectiveConflictMarkerSizes(ctx context.Context, runner commandrunner.Runner, root string, paths []string) ([]int, error) {
+	return effectiveConflictMarkerSizesFrom(ctx, runner, root, paths, false)
 }
 
-func cachedConflictMarkerSizes(ctx context.Context, root string, paths []string) ([]int, error) {
-	return effectiveConflictMarkerSizesFrom(ctx, root, paths, true)
+func cachedConflictMarkerSizes(ctx context.Context, runner commandrunner.Runner, root string, paths []string) ([]int, error) {
+	return effectiveConflictMarkerSizesFrom(ctx, runner, root, paths, true)
 }
 
-func effectiveConflictMarkerSizesFrom(ctx context.Context, root string, paths []string, cached bool) ([]int, error) {
+// effectiveConflictMarkerSizesFrom asks Git for each path's conflict-marker
+// size through runner (commandrunner.DefaultLocal when nil); paths travel as
+// NUL-delimited stdin, never as arguments.
+func effectiveConflictMarkerSizesFrom(ctx context.Context, runner commandrunner.Runner, root string, paths []string, cached bool) ([]int, error) {
 	if len(paths) == 0 {
 		return nil, nil
 	}
@@ -1032,18 +1035,16 @@ func effectiveConflictMarkerSizesFrom(ctx context.Context, root string, paths []
 		input.WriteString(path)
 		input.WriteByte(0)
 	}
-	args := []string{"-C", root, "check-attr", "-z"}
+	args := []string{"check-attr", "-z"}
 	if cached {
 		args = append(args, "--cached")
 	}
 	args = append(args, "--stdin", "conflict-marker-size")
-	cmd := exec.CommandContext(ctx, "git", args...) //nolint:gosec // Paths are sent as NUL-delimited stdin, not command arguments.
-	cmd.Stdin = &input
-	output, err := cmd.Output()
+	stdout, _, err := gitops.RunFixed(ctx, runner, root, &input, args...)
 	if err != nil {
 		return nil, fmt.Errorf("inspect effective conflict-marker sizes: %w", err)
 	}
-	fields := bytes.Split(output, []byte{0})
+	fields := bytes.Split([]byte(stdout), []byte{0})
 	if len(fields) == 0 || len(fields[len(fields)-1]) != 0 {
 		return nil, errors.New("inspect effective conflict-marker sizes: malformed git check-attr output")
 	}
