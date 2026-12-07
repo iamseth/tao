@@ -780,6 +780,11 @@ func renderMergeNoChangesToIntegrate(out io.Writer, detail *plan.PlanDetail, pla
 func renderMergeFailure(out io.Writer, detail *plan.PlanDetail, err error) error {
 	planID := mergePlanID(detail)
 	switch {
+	case errors.Is(err, mergepkg.ErrFinalVerificationRequired):
+		if err := writef(out, "Merge refused: %v\n", err); err != nil {
+			return err
+		}
+		return writef(out, "Next: run `tao run --reverify %s` to refresh current-contract verification at the workspace head, then rerun `tao merge %s`.\n", planID, planID)
 	case errors.Is(err, mergepkg.ErrNotApproved):
 		return renderMergeNotApproved(out, planID, err)
 	case errors.Is(err, mergepkg.ErrReviewBaseMismatch):

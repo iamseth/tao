@@ -384,6 +384,100 @@ func TestCheckPreMergeGateSkipsWorktreeCheckWhenWorktreePathEqualsRepoRoot(t *te
 	}
 }
 
+func TestMergeRecordsAncestryWithCommentReview(t *testing.T) {
+	for _, recordOnly := range []bool{true, false} {
+		t.Run(fmt.Sprintf("record-only=%t", recordOnly), func(t *testing.T) {
+			detail := recordContractDetail(t)
+			git := &fakeGitClient{defaultBranch: "main", revParse: map[string]string{"main": "merged456", "tao/plan-a": "head123"}, ancestors: map[string]bool{"tao/plan-a..main": true, "base123..tao/plan-a": true}}
+			cleaner := successfulCleanup()
+			events := &fakeEventAppender{}
+			err := (newTestService(Service{Git: git, Cleaner: cleaner, Events: events})).Merge(context.Background(), detail, Options{RecordOnly: recordOnly})
+			if err != nil {
+				t.Fatal(err)
+			}
+			events.first(t, plan.EventTypePlanMerged)
+			if len(cleaner.cleaned) == 0 {
+				t.Fatal("merge was recorded without cleanup")
+			}
+		})
+	}
+}
+
+func TestMergeRecordContractGuards(t *testing.T) {
+	for _, mode := range []string{"missing", "stale-head", "stale-contract", "forced", "forced-missing", "no-changes"} {
+		t.Run(mode, func(t *testing.T) {
+			detail := recordContractDetail(t)
+			git := &fakeGitClient{defaultBranch: "main", revParse: map[string]string{"main": "merged456", "tao/plan-a": "head123"}, ancestors: map[string]bool{"tao/plan-a..main": true, "base123..tao/plan-a": true}}
+			options := Options{RecordOnly: true}
+			want := ErrFinalVerificationRequired
+			switch mode {
+			case "missing":
+				detail.State.Plan.FinalVerification = nil
+			case "stale-head":
+				detail.State.Plan.FinalVerification.HeadSHA = "old-head"
+			case "stale-contract":
+				detail.State.Plan.FinalVerification.ContractDigest = "old-contract"
+			case "forced", "forced-missing":
+				options.Force = true
+				git.ancestors = nil
+				if mode == "forced" {
+					want = nil
+				} else {
+					detail.State.Plan.FinalVerification = nil
+				}
+			case "no-changes":
+				want = ErrNotApproved
+				delete(git.ancestors, "base123..tao/plan-a")
+				detail.State.Plan.Review.Head = "head123"
+				detail.Slices.Slices[0].CommitIntent = &plan.SliceCommitIntent{Policy: "slice"}
+				detail.Slices.Slices[0].Completion = &plan.SliceCompletionOutcome{Outcome: plan.SliceCompletionNoChanges, CommitSHA: "head123"}
+				merged, ok, err := (Service{}).detectExternalMerge(context.Background(), git, detail, options)
+				if err != nil || !ok || !merged.NoChanges {
+					t.Fatalf("expected no-changes detection: %+v, %t, %v", merged, ok, err)
+				}
+			}
+			cleaner := successfulCleanup()
+			events := &fakeEventAppender{}
+			err := (newTestService(Service{Git: git, Cleaner: cleaner, Events: events})).Merge(context.Background(), detail, options)
+			if !errors.Is(err, want) {
+				t.Fatalf("Merge() = %v, want %v", err, want)
+			}
+			if want != nil {
+				if errors.Is(want, ErrFinalVerificationRequired) && strings.Contains(err.Error(), "comment") {
+					t.Fatalf("verification refusal names review verdict: %v", err)
+				}
+				if events.count(plan.EventTypePlanMerged) != 0 || len(cleaner.cleaned) != 0 {
+					t.Fatal("refused merge recorded or cleaned up")
+				}
+				return
+			}
+			events.first(t, plan.EventTypePlanMerged)
+			if event := events.requireSingle(t, plan.EventTypeInterventionObserved); event.Trigger != "merge_force" {
+				t.Fatalf("force evidence = %+v", event)
+			}
+			if len(cleaner.cleaned) == 0 {
+				t.Fatal("forced record did not clean up")
+			}
+		})
+	}
+}
+
+func recordContractDetail(t *testing.T) *plan.PlanDetail {
+	t.Helper()
+	detail := mergeReadyDetail("base123")
+	detail.Dir = t.TempDir()
+	detail.State.Workspace.HeadSHA = "head123"
+	detail.State.Plan.Review.Verdict = plan.ReviewVerdictComment
+	contract := &plan.FinalVerificationContract{Revision: 1, Command: "true", CWD: ".", Purpose: "test", Coverage: []string{"test"}, Provenance: "owner"}
+	detail.State.Plan.FinalVerificationContract = contract
+	digest, err := contract.Digest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	detail.State.Plan.FinalVerification = &plan.FinalVerification{Result: "passed", ContractDigest: digest, HeadSHA: "head123"}
+	return detail
+}
+
 func TestCheckPreMergeGateRequiresCurrentContract(t *testing.T) {
 	detail := mergeReadyDetail("base")
 	detail.State.Plan.FinalVerificationContract = &plan.FinalVerificationContract{Revision: 1, Command: "true", CWD: ".", Purpose: "test", Coverage: []string{"test"}, Provenance: "owner"}
@@ -2706,7 +2800,7 @@ func mergeReadyDetail(reviewBase string) *plan.PlanDetail {
 					Base: reviewBase,
 				},
 			},
-			Workspace: &plan.Workspace{Branch: "tao/plan-a", BaseBranch: "main"},
+			Workspace: &plan.Workspace{Branch: "tao/plan-a", BaseBranch: "main", HeadSHA: "head123"},
 		},
 		Slices: plan.SlicesFile{Slices: []plan.Slice{{ID: "001-a", Status: plan.StatusCompleted}}},
 	}

@@ -36,6 +36,7 @@ func NewService(repoRoot string, runner commandrunner.Runner) Service {
 
 var (
 	ErrNotApproved                = errors.New("plan is not approved for merge")
+	ErrFinalVerificationRequired  = errors.New("passing final verification required for current contract and workspace head")
 	ErrReviewBaseMismatch         = errors.New("review base does not match merge base")
 	ErrReviewHeadMismatch         = errors.New("review head does not match plan branch tip")
 	ErrDirtyWorktree              = errors.New("worktree has uncommitted changes")
@@ -1093,8 +1094,8 @@ func rollbackIntegratedMerge(ctx context.Context, git GitClient, snapshot mergeV
 // in current mode with no separate branch) is success, not failure: the merge
 // is durably recorded and there is nothing to remove, and reporting failure
 // would make unattended queues mark a completed plan as failed.
-func (s Service) recordMergeAndCleanup(ctx context.Context, detail *plan.PlanDetail, ref string, mergedDefaultSHA string, options Options, recordedAs string) error {
-	if err := s.AppendPlanMergedEvent(detail, ref, mergedDefaultSHA); err != nil {
+func (s Service) recordMergeAndCleanup(ctx context.Context, detail *plan.PlanDetail, ref string, mergedDefaultSHA string, options Options, recordedAs string, recordOptions ...plan.RecordMergedOptions) error {
+	if err := s.AppendPlanMergedEvent(detail, ref, mergedDefaultSHA, recordOptions...); err != nil {
 		return err
 	}
 	if _, err := s.cleanup(ctx, detail, options); err != nil && !cleanupAlreadySettled(err) {
@@ -1111,6 +1112,9 @@ type externalMerge struct {
 	NoChanges        bool
 }
 
+// tryRecordExternalMerge probes integration before requiring approval. Work-bearing
+// ancestry and forced records require current final verification; no-changes
+// completion still requires approval at the live tip.
 func (s Service) tryRecordExternalMerge(ctx context.Context, git GitClient, detail *plan.PlanDetail, options Options) (bool, error) {
 	if err := plan.RequireNotAbandoned(detail); err != nil {
 		return false, err
@@ -1122,13 +1126,23 @@ func (s Service) tryRecordExternalMerge(ctx context.Context, git GitClient, deta
 	if err := s.requireReworkSinceRecordedMerge(ctx, git, detail, options); err != nil {
 		return false, err
 	}
-	if !options.Force || detail.State.Plan.FinalVerificationContract != nil {
+	merged, ok, err := s.detectExternalMerge(ctx, git, detail, options)
+	if err != nil {
+		return false, err
+	}
+	if !ok {
+		if !options.Force {
+			if err := requireApproved(detail); err != nil {
+				return false, err
+			}
+		}
+		return false, nil
+	}
+	if merged.NoChanges {
 		if err := requireApproved(detail); err != nil {
 			return false, err
 		}
-	}
-	merged, ok, err := s.detectExternalMerge(ctx, git, detail, options)
-	if err != nil || !ok {
+	} else if err := requireRecordFinalVerification(detail); err != nil {
 		return false, err
 	}
 	if !options.Force {
@@ -1153,7 +1167,9 @@ func (s Service) tryRecordExternalMerge(ctx context.Context, git GitClient, deta
 	default:
 		s.logf("Recording external merge for %s at %s without ancestry proof (--force).", merged.DefaultBranch, merged.MergedDefaultSHA)
 	}
-	return true, s.recordMergeAndCleanup(ctx, detail, merged.Ref, merged.MergedDefaultSHA, options, "external merge recorded")
+	return true, s.recordMergeAndCleanup(ctx, detail, merged.Ref, merged.MergedDefaultSHA, options, "external merge recorded", plan.RecordMergedOptions{
+		AncestryProven: !merged.NoChanges && (merged.AncestryVerified || (options.RecordOnly && options.Force)),
+	})
 }
 
 // retryRecordedMergeCleanup finishes cleanup for a plan whose merge is already
@@ -1322,10 +1338,10 @@ func (s Service) detectExternalMerge(ctx context.Context, git GitClient, detail 
 			}
 			if !provesWork {
 				if ref == planBranch && planBranchTip != "" {
-					// tryRecordExternalMerge runs before CheckPreMergeGate, so this
-					// path relies on approval, clean worktrees, tip equality of every
-					// no_changes commit_sha, and the review-head match rather than
-					// the review-base/merge-base comparison.
+					// Detection precedes approval. The caller still requires approval
+					// and non-force clean worktrees for this no-changes path; here
+					// require every no_changes commit_sha and review head at the live
+					// tip rather than comparing review-base with merge-base.
 					head, complete := plan.NoChangesCompletionHead(detail)
 					if !complete || head != planBranchTip {
 						continue
@@ -1857,6 +1873,13 @@ func mergePlanWorktreeIdentity(detail *plan.PlanDetail) workspace.PlanWorktreeId
 		return workspace.PlanWorktreeIdentity{}
 	}
 	return workspace.PlanWorktreeIdentity{Path: identity.Root, Separate: identity.Separate}
+}
+
+func requireRecordFinalVerification(detail *plan.PlanDetail) error {
+	if err := plan.RequireCurrentFinalVerification(detail); err != nil {
+		return fmt.Errorf("plan %s: %w: %v", detail.State.Plan.ID, ErrFinalVerificationRequired, err) //nolint:errorlint // Only the record-path sentinel is part of this error contract.
+	}
+	return nil
 }
 
 func requireApproved(detail *plan.PlanDetail) error {

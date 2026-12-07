@@ -94,6 +94,7 @@ func TestSlicingVerificationCommandHygiene(t *testing.T) {
 		{"distinctive negative search", "Negative search gates must target the exact distinctive form being removed, as a fixed string (`-F`) including its surrounding delimiters"},
 		{"reject count assertions", "do not use `grep -c` or `rg -c` as zero-match assertions."},
 		{"simple checks", "For several checks, prefer a small test or repository script over complex shell composition."},
+		{"side-effect-aware command choice", "choose the repository wrapper entrypoint or a non-writing form (for example `go build -o /dev/null ./cmd/tao`) and record that choice in `verification.source`"},
 	}
 	for _, prompt := range []string{PromptSlice, PromptNoteSlice} {
 		t.Run(prompt, func(t *testing.T) {
@@ -1613,6 +1614,8 @@ func TestSlicePromptKeepsVerificationProvenanceAndSemanticsAdvisory(t *testing.T
 	for _, want := range []string{
 		"verification commands from repository-owned sources",
 		"During planning, run a chosen verification command once",
+		"Capture `git status --porcelain` before that run and confirm it is unchanged afterwards",
+		"gitignored outputs are not drift but anything porcelain reports is",
 		"does not depend on outputs that a future slice will create",
 		"semantic analysis is conservative and advisory only",
 		"Do not claim Tao understands unsupported",

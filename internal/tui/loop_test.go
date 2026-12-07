@@ -333,6 +333,43 @@ func TestRunLoadsFilterBestEffort(t *testing.T) {
 	}
 }
 
+func TestFilterMenuLoopAutoEnablesRepository(t *testing.T) {
+	store := &fakeFilterStore{}
+	app := App{FilterStore: store}
+	state := loopState{
+		filter: Filter{},
+		size:   term.Size{Width: 120, Height: 35},
+		snapshot: monitor.Snapshot{Rows: []monitor.Row{
+			{RepositoryID: "repo-a", PlanID: "one", Status: "planned"},
+			{RepositoryID: "repo-b", PlanID: "two", Status: "planned"},
+		}},
+	}
+	for _, r := range "fj " {
+		if app.handleKey(context.Background(), &state, term.KeyEvent{Key: term.KeyRune, Rune: r}) {
+			t.Fatalf("key %q quit", r)
+		}
+	}
+	want := repositoryFilter("repo-a")
+	if !reflect.DeepEqual(state.filter, want) || len(store.saves) == 0 || !reflect.DeepEqual(store.saves[len(store.saves)-1], want) {
+		t.Fatalf("selection not immediately applied and saved: filter=%+v saves=%+v", state.filter, store.saves)
+	}
+	if app.handleKey(context.Background(), &state, term.KeyEvent{Key: term.KeyEsc}) || state.filterMenu != nil {
+		t.Fatal("menu did not close")
+	}
+	if !reflect.DeepEqual(state.filter, want) || !reflect.DeepEqual(store.saves[len(store.saves)-1], want) {
+		t.Fatalf("close lost enabled criterion: filter=%+v saves=%+v", state.filter, store.saves)
+	}
+	var visible []string
+	for _, section := range BuildPageSections(state.snapshot.Rows, state.filter, PagePlans, Sort{}) {
+		for _, row := range section.Rows {
+			visible = append(visible, row.PlanID)
+		}
+	}
+	if !slices.Equal(visible, []string{"one"}) {
+		t.Fatalf("visible plans = %v, want only one", visible)
+	}
+}
+
 func TestFilterMenuLoopSavesAndPreservesSelections(t *testing.T) {
 	ctx := context.Background()
 	for _, closeKey := range []term.KeyEvent{{Key: term.KeyEsc}, {Key: term.KeyRune, Rune: 'f'}} {

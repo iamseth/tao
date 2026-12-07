@@ -13,6 +13,59 @@ import (
 	"github.com/iamseth/tao/internal/testenv"
 )
 
+func TestRecordMergedExternalAuthorization(t *testing.T) {
+	for _, mode := range []string{"ancestry", "missing", "stale-head", "stale-contract", "empty-head", "default"} {
+		t.Run(mode, func(t *testing.T) {
+			dir := t.TempDir()
+			detail := startSliceDetail(dir)
+			detail.State.Workspace = &Workspace{HeadSHA: "head123"}
+			detail.State.Plan.Review = &PlanReview{Status: ReviewStatusCompleted, Verdict: ReviewVerdictComment, Head: "head123"}
+			contract := &FinalVerificationContract{Revision: 1, Command: "true", CWD: ".", Purpose: "test", Coverage: []string{"test"}, Provenance: "owner"}
+			detail.State.Plan.FinalVerificationContract = contract
+			digest, err := contract.Digest()
+			if err != nil {
+				t.Fatal(err)
+			}
+			detail.State.Plan.FinalVerification = &FinalVerification{Result: "passed", ContractDigest: digest, HeadSHA: "head123"}
+			switch mode {
+			case "missing":
+				detail.State.Plan.FinalVerification = nil
+			case "stale-head":
+				detail.State.Plan.FinalVerification.HeadSHA = "old"
+			case "stale-contract":
+				detail.State.Plan.FinalVerification.ContractDigest = "old"
+			case "empty-head":
+				detail.State.Workspace.HeadSHA = ""
+			}
+			record := testRecord(dir, detail)
+			if mode == "default" {
+				err = record.RecordMerged("tao/plan-a", "merged123", time.Now())
+			} else {
+				err = record.RecordMerged("tao/plan-a", "merged123", time.Now(), RecordMergedOptions{AncestryProven: true})
+			}
+			if mode == "ancestry" {
+				if err != nil {
+					t.Fatal(err)
+				}
+				if !PlanIsMerged(detail.Events) {
+					t.Fatal("missing plan_merged evidence")
+				}
+				return
+			}
+			want := "final verification required"
+			if mode == "default" {
+				want = "fresh approval required"
+			}
+			if err == nil || !strings.Contains(err.Error(), want) {
+				t.Fatalf("RecordMerged() = %v, want %s", err, want)
+			}
+			if PlanIsMerged(detail.Events) {
+				t.Fatal("refusal recorded plan_merged")
+			}
+		})
+	}
+}
+
 func TestSingleMergeReviewRequiredFilesValidation(t *testing.T) {
 	t.Parallel()
 	paths := make([]string, 17)

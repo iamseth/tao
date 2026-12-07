@@ -154,7 +154,7 @@ func (s Service) workspaceCleaner(detail *plan.PlanDetail) (WorkspaceCleaner, er
 }
 
 // AppendPlanMergedEvent records the verified merge in the plan event log.
-func (s Service) AppendPlanMergedEvent(detail *plan.PlanDetail, branch string, mergedDefaultSHA string) error {
+func (s Service) AppendPlanMergedEvent(detail *plan.PlanDetail, branch string, mergedDefaultSHA string, options ...plan.RecordMergedOptions) error {
 	if detail == nil {
 		return fmt.Errorf("merge plan detail is nil")
 	}
@@ -201,7 +201,7 @@ func (s Service) AppendPlanMergedEvent(detail *plan.PlanDetail, branch string, m
 	if err != nil {
 		return fmt.Errorf("record merged plan: %w", err)
 	}
-	if err := record.RecordMerged(branch, mergedDefaultSHA, mergedAt); err != nil {
+	if err := record.RecordMerged(branch, mergedDefaultSHA, mergedAt, options...); err != nil {
 		return err
 	}
 	return nil

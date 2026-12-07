@@ -97,9 +97,39 @@ func TestFilterMenuNavigation(t *testing.T) {
 	}
 }
 
+func TestFilterMenuAutoEnablesOnAddition(t *testing.T) {
+	for _, key := range []term.KeyEvent{{Key: term.KeyEnter}, {Key: term.KeyRune, Rune: ' '}} {
+		for _, selected := range []int{1, 3} {
+			menu := testFilterMenu()
+			menu.filter = Filter{}
+			menu.selected = selected
+			values, id := &menu.filter.Repositories, "a"
+			if selected == 3 {
+				values, id = &menu.filter.Statuses, "planned"
+			}
+			size := term.Size{Width: 80, Height: 24}
+			_, change := menu.handleKey(key, size)
+			if !menu.filter.Enabled || !slices.Equal(*values, []string{id}) || change != (filterMenuChange{EnabledChanged: true}) {
+				t.Fatalf("add row %d with %+v: filter=%+v change=%+v", selected, key, menu.filter, change)
+			}
+			_, change = menu.handleKey(key, size)
+			if !menu.filter.Enabled || len(*values) != 0 || change != (filterMenuChange{}) {
+				t.Fatalf("remove enabled row %d: filter=%+v change=%+v", selected, menu.filter, change)
+			}
+			menu.filter.Enabled = false
+			*values = []string{id}
+			_, change = menu.handleKey(key, size)
+			if menu.filter.Enabled || len(*values) != 0 || change != (filterMenuChange{}) {
+				t.Fatalf("remove disabled row %d: filter=%+v change=%+v", selected, menu.filter, change)
+			}
+		}
+	}
+}
+
 func TestFilterMenuToggleCriteria(t *testing.T) {
 	for _, key := range []term.KeyEvent{{Key: term.KeyEnter}, {Key: term.KeyRune, Rune: ' '}} {
 		menu := testFilterMenu()
+		menu.filter.Enabled = true
 		for _, tc := range []struct {
 			selected int
 			values   *[]string
@@ -112,7 +142,7 @@ func TestFilterMenuToggleCriteria(t *testing.T) {
 			menu.selected = tc.selected
 			for _, want := range []bool{true, false} {
 				action, change := menu.handleKey(key, term.Size{Width: 80, Height: 24})
-				if action != filterMenuContinue || change != (filterMenuChange{}) || slices.Contains(*tc.values, tc.id) != want || menu.filter.Enabled {
+				if action != filterMenuContinue || change != (filterMenuChange{}) || slices.Contains(*tc.values, tc.id) != want || !menu.filter.Enabled {
 					t.Fatalf("toggle %s to %t: action %v change %+v filter %+v", tc.id, want, action, change, menu.filter)
 				}
 			}

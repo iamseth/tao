@@ -2059,9 +2059,17 @@ func invalidateStaleSingleMergeIntent(detail *PlanDetail, review PlanReview) err
 	return nil
 }
 
+// RecordMergedOptions carries caller-validated external integration authority.
+// AncestryProven is supplied only for work-bearing ancestry proof or an explicit
+// forced external record, never for no-changes completion. It replaces review
+// approval, not current-contract verification, on intent-less records.
+type RecordMergedOptions struct {
+	AncestryProven bool
+}
+
 // RecordMerged marks actual default-branch integration after a verified merge
 // and appends the plan_merged event. PR completion never emits this evidence.
-func (r *PlanRecord) RecordMerged(branch string, mergedDefaultSHA string, mergedAt time.Time) error {
+func (r *PlanRecord) RecordMerged(branch string, mergedDefaultSHA string, mergedAt time.Time, options ...RecordMergedOptions) error {
 	store, err := r.storeOrDefault()
 	if err != nil {
 		return err
@@ -2090,7 +2098,14 @@ func (r *PlanRecord) RecordMerged(branch string, mergedDefaultSHA string, merged
 			if detail.State.Workspace != nil {
 				head = detail.State.Workspace.HeadSHA
 			}
-			if err := requireCurrentFinalApproval(detail, head); err != nil {
+			if len(options) > 0 && options[0].AncestryProven {
+				if err := RequireCurrentFinalVerification(detail); err != nil {
+					return nil, err
+				}
+				if strings.TrimSpace(head) == "" {
+					return nil, fmt.Errorf("external merge record requires non-empty workspace head")
+				}
+			} else if err := requireCurrentFinalApproval(detail, head); err != nil {
 				return nil, err
 			}
 		}

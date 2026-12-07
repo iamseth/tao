@@ -9,6 +9,11 @@ stable release.
 
 ## [Unreleased]
 
+### Week of 2026-11-30
+
+#### Documentation
+- Slicers can catch worktree changes before completion by checking `git status --porcelain` before and after dry runs; prompts also clarify that ignored outputs are not drift and direct users to non-writing commands or the repository wrapper, with the choice recorded in `verification.source`.
+
 ### Week of 2026-11-23
 
 #### Changed
