@@ -2179,6 +2179,7 @@ func TestGroomNotesPromptContract(t *testing.T) {
 		t.Fatal(err)
 	}
 	for name, wants := range map[string][]string{
+		"tier coverage":                          {"exactly one canonical tier tag", "`tier0`, `tier1`, `tier2` or `tier3`", "including notes outside optional focus", "Do not silently default every untagged note to T2", "explicitly report the unresolved tier", "never call that note VALID", "Preserve unrelated tags", "proposals do not mean tags have been applied"},
 		"focus is not authority":                 {"agent: plan", "Arguments are optional focus only", "cannot widen repository scope", "authorize mutation", "End of optional focus", focus},
 		"unregistered checkout":                  {"git rev-parse --show-toplevel", "`tao repo list`", "Zero or multiple matching rows is a registration failure under step 4", "tao repo show '<repository-id>'", "An inferred ID alone is not registration proof", "canonical `Root` equal to the current Git root", "stop before note or plan collection", "Cannot groom notes: current repository registration could not be confirmed", "Never report this failure as an empty backlog", "any registered repository"},
 		"empty backlog and coverage":             {"tao note list --repo '<repository-id>' --status open --limit 0", "zero notes and no warnings", "No open notes in the confirmed repository. No changes proposed.", "all inventoried open notes", "denominator N", "unevaluated IDs", "unknown bucket"},

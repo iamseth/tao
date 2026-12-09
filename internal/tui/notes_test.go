@@ -117,7 +117,7 @@ func TestRenderNotesListOmitsSelectedNoteDetails(t *testing.T) {
 		Text: "selected preview\nbody only visible after opening", Tags: []string{"one", "two"}, UpdatedAt: now.AddDate(0, 0, -10),
 	}
 	frame := Render(Model{Page: PageNotes, NoteSnapshot: note.Snapshot{Notes: []note.CatalogNote{item}}, Now: now, Width: 80, Height: 20})
-	if !strings.Contains(frame, "selected preview body only visible after") {
+	if !strings.Contains(frame, "selected preview body only visible") {
 		t.Fatalf("selected note row is missing:\n%s", frame)
 	}
 	for _, unwanted := range []string{"╭", "Note ID:", "Tags:", "Body:"} {
@@ -137,13 +137,13 @@ func TestRenderNotesEmptyAndSelectedViewport(t *testing.T) {
 	for index := range items {
 		items[index] = note.CatalogNote{RepositoryID: "repo", RepositoryName: "repo", ID: fmt.Sprintf("note-%02d", index), Text: fmt.Sprintf("preview-%02d", index)}
 	}
-	frame := Render(Model{Page: PageNotes, NoteSnapshot: note.Snapshot{Notes: items}, Selected: 17, Width: 34, Height: 7})
+	frame := Render(Model{Page: PageNotes, NoteSnapshot: note.Snapshot{Notes: items}, Selected: 17, Width: 40, Height: 7})
 	lines := renderedLines(frame)
 	if len(lines) != 7 || !strings.Contains(frame, "preview-17") {
 		t.Fatalf("notes viewport lost selection: %#v", lines)
 	}
 	for _, line := range lines {
-		if cells.Width(line) > 34 {
+		if cells.Width(line) > 40 {
 			t.Fatalf("notes viewport line exceeds width: %q", line)
 		}
 	}
@@ -178,12 +178,12 @@ func TestRenderNotesColumnsAlignAtSupportedWidths(t *testing.T) {
 }
 
 func TestNoteColumnsKeepPreviewTagsAndAgesThroughDeclaredDegradation(t *testing.T) {
-	widths := noteTableWidths{repository: 24, preview: 64, tags: 64, created: 7, updated: 7}
+	widths := noteTableWidths{repository: 24, tier: 5, preview: 64, tags: 64, created: 7, updated: 7}
 	expected := map[int]string{
-		100: "REPO,PREVIEW,TAGS,CREATED,UPDATED",
-		80:  "REPO,PREVIEW,TAGS,CREATED,UPDATED",
-		70:  "REPO,PREVIEW,TAGS,CREATED,UPDATED",
-		44:  "PREVIEW,TAGS,CREATED,UPDATED",
+		100: "REPO,TIER,PREVIEW,TAGS,CREATED,UPDATED",
+		80:  "REPO,TIER,PREVIEW,TAGS,CREATED,UPDATED",
+		70:  "TIER,PREVIEW,TAGS,CREATED,UPDATED",
+		44:  "TIER,PREVIEW,TAGS,CREATED,UPDATED",
 	}
 	for _, width := range []int{100, 80, 70, 44} {
 		columns := noteTableColumns(widths, width)
@@ -194,10 +194,10 @@ func TestNoteColumnsKeepPreviewTagsAndAgesThroughDeclaredDegradation(t *testing.
 
 	now := time.Date(2026, time.August, 19, 12, 0, 0, 0, time.UTC)
 	item := note.CatalogNote{RepositoryName: strings.Repeat("repository", 3), Text: "recognizable preview", Tags: []string{"one", "two"}, CreatedAt: now.Add(-10 * 24 * time.Hour), UpdatedAt: now.Add(-2 * time.Hour)}
-	columns := noteTableColumns(measureNoteTable([]note.CatalogNote{item}, now), 44)
-	row := renderNoteRow(item, now, columns, noteTablePaneWidth(44, columns), false, theme.Default().Palette(theme.ProfileNone))
+	columns := noteTableColumns(measureNoteTable([]note.CatalogNote{item}, now), 50)
+	row := renderNoteRow(item, now, columns, noteTablePaneWidth(50, columns), false, theme.Default().Palette(theme.ProfileNone))
 	if !strings.Contains(row, "recognizable") || !strings.Contains(row, "one") || !strings.Contains(row, "1w") || !strings.Contains(row, "2h") || strings.Contains(row, "repository") {
-		t.Fatalf("44-cell note row did not preserve preview, tags, and both ages while shedding repository metadata: %q", row)
+		t.Fatalf("50-cell note row did not preserve preview, tags, and both ages while shedding repository metadata: %q", row)
 	}
 }
 
@@ -216,12 +216,11 @@ func TestRenderNoteRowUsesSemanticPaintSelectionAndEmptyTagCell(t *testing.T) {
 	resolved := resolveColumns(columns, paneWidth)
 	offset := cells.Width("  ")
 	for _, resolvedColumn := range resolved {
-		if resolvedColumn.name == "TAGS" {
+		if resolvedColumn.name == "TAGS" || resolvedColumn.name == "TIER" {
 			tagCell := string([]rune(plain)[offset : offset+resolvedColumn.width])
 			if strings.TrimSpace(tagCell) != "" {
 				t.Fatalf("untagged note cell = %q, want genuinely empty", tagCell)
 			}
-			break
 		}
 		offset += resolvedColumn.width + columnGapWidth
 	}
@@ -239,19 +238,19 @@ func TestRenderNoteRowUsesSemanticPaintSelectionAndEmptyTagCell(t *testing.T) {
 	}
 }
 
-func TestNotesSingleHeadingWithoutTierColumn(t *testing.T) {
+func TestNotesSingleHeadingWithTierColumn(t *testing.T) {
 	now := time.Date(2026, time.September, 1, 12, 0, 0, 0, time.UTC)
 	untagged := note.CatalogNote{RepositoryName: "repo", Text: "plain backlog item", Tags: []string{"workflow"}, CreatedAt: now.Add(-24 * time.Hour), UpdatedAt: now.Add(-time.Hour)}
 	tiered := note.CatalogNote{RepositoryName: "repo", Text: "tiered work", Tags: []string{"arch-2026-09", "tier1", "workflow"}, CreatedAt: now.Add(-7 * 24 * time.Hour), UpdatedAt: now.Add(-time.Hour)}
 	items := []note.CatalogNote{untagged, tiered}
 	columns := noteTableColumns(measureNoteTable(items, now), 100)
-	if got := strings.Join(columnNames(columns), ","); got != "REPO,PREVIEW,TAGS,CREATED,UPDATED" {
-		t.Fatalf("note columns = %q, want tier-free columns", got)
+	if got := strings.Join(columnNames(columns), ","); got != "REPO,TIER,PREVIEW,TAGS,CREATED,UPDATED" {
+		t.Fatalf("note columns = %q, want dedicated tier column", got)
 	}
 	paneWidth := noteTablePaneWidth(100, columns)
 	row := renderNoteRow(tiered, now, columns, paneWidth, false, theme.Default().Palette(theme.ProfileTrueColor))
-	if strings.Contains(row, "tier1") {
-		t.Fatalf("tiered row redundantly displays its section tag: %q", row)
+	if strings.Count(row, "tier1") != 1 {
+		t.Fatalf("tiered row must display its tier exactly once: %q", row)
 	}
 	if !strings.Contains(row, theme.Default().Palette(theme.ProfileTrueColor).Paint(theme.RoleAccent, "arch-2026-09, workflow")) {
 		t.Fatalf("tag cell should show all non-tier tags: %q", row)

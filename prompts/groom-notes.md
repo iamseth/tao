@@ -58,11 +58,17 @@ Give each evaluated note one primary classification, plus any secondary findings
 
 - **ARCHIVE**: the entire request is demonstrably delivered in this checkout, obsolete, or a confirmed duplicate with a surviving note identified. Explain why no independent work remains. Abandonment or completed status alone cannot justify this.
 - **RESCOPE**: a still-valid request has partially fixed claims, obsolete portions, or a broken dependency requiring an evidence-backed scope/dependency correction. Preserve remaining work and unrelated content. If the replacement is unknown, name the unresolved dependency rather than inventing one.
-- **RE-TIER**: current impact, urgency, blockers or scope no longer support the recorded tier. Give a concrete rationale and proposed tier; do not automatically downgrade blocked work or invent a priority from age/status alone.
+- **RE-TIER**: a tier tag is missing, conflicting or unrecognized, or current impact, urgency, blockers or scope no longer support the recorded tier. Give a concrete rationale and proposed tier; do not automatically downgrade blocked work or invent a priority from age/status alone.
 - **STALE COORDINATES**: the request remains valid but paths, symbols, command names or line references moved/renamed. Supply verified current coordinates, not guessed replacements.
 - **VALID**: full evaluation supports the current request, tier and coordinates with no actionable correction. State the supporting evidence; no write command is needed.
 
 For overlaps choose the main required action and list other findings separately (for example RESCOPE with STALE COORDINATES and RE-TIER). Keep unresolved aspects visible even on otherwise actionable rows. Do not aim for a target number of changes or assign synthetic rankings.
+
+## Ensure tier coverage
+
+The goal is exactly one canonical tier tag (`tier0`, `tier1`, `tier2` or `tier3`) on every open note. Check tier coverage across the entire inventory, including notes outside optional focus. For each missing, conflicting or unrecognized tier, read the full note and enough local evidence to propose one justified tier: T0 for critical immediate work, T1 for high-impact near-term work, T2 for normal-priority work, and T3 for low-urgency improvements. Do not silently default every untagged note to T2. If evidence is insufficient, explicitly report the unresolved tier and the question needed to choose it; never call that note VALID.
+
+Include tier assignment as RE-TIER (primary or secondary), combining it with any body correction in one complete edit proposal. Preserve unrelated tags and replace conflicting/unrecognized tier tags with the single proposed canonical tag. Notes proposed for archival need no separate tier edit; disclose that exception. Finish with proposed tier coverage and any remaining gaps, distinct from current tags: proposals do not mean tags have been applied.
 
 ## Report and literal proposals
 

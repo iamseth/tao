@@ -383,7 +383,7 @@ func TestNotesViewportKeepsSectionContextAndCountsOnlyHiddenNotes(t *testing.T) 
 			t.Fatalf("selected-last Notes viewport missing %q:\n%s", want, frame)
 		}
 	}
-	if visible := strings.Count(frame, "  repo  preview-"); visible != 15 {
+	if visible := strings.Count(frame, "preview-"); visible != 15 {
 		t.Fatalf("visible note rows = %d, want 15:\n%s", visible, frame)
 	}
 	if strings.Contains(frame, "+ 23 more  ↓") {
@@ -395,7 +395,7 @@ func TestNotesViewportUsesRoomForSelectedRow(t *testing.T) {
 	now := time.Date(2026, time.August, 19, 12, 0, 0, 0, time.UTC)
 	created := now.Add(-48 * time.Hour)
 	updated := now.Add(-time.Hour)
-	model := frameFixtureModel(PageNotes, 100, 20)
+	model := frameFixtureModel(PageNotes, 106, 20)
 	model.Now = now
 	model.NoteSnapshot.Notes = make([]note.CatalogNote, 30)
 	for index := range model.NoteSnapshot.Notes {

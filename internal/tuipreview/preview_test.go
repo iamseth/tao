@@ -461,7 +461,11 @@ func TestStressViewsAreCellBoundedAcrossWidths(t *testing.T) {
 				case ViewPlans:
 					assertUnicodeTableAlignment(t, frame, "REPO", "PLAN", "stress-")
 				case ViewNotes:
-					assertUnicodeTableAlignment(t, frame, "REPO", "PREVIEW", "Stress note")
+					if width >= 80 {
+						assertUnicodeTableAlignment(t, frame, "REPO", "PREVIEW", "Stress note")
+					} else if frameLineContaining(frame, "TIER", "PREVIEW") == "" {
+						t.Fatal("narrow Notes table lost tier/preview columns")
+					}
 				}
 
 				options.Color = false
@@ -496,7 +500,7 @@ func TestDashboardViewsRemoveZeroInformationColumns(t *testing.T) {
 	if header == "" {
 		t.Fatalf("Notes preview has no list header:\n%s", notes)
 	}
-	for _, column := range []string{"STATUS", "ID", "TIER"} {
+	for _, column := range []string{"STATUS", "ID"} {
 		if slices.Contains(strings.Fields(header), column) {
 			t.Errorf("Notes list retained zero-information %s column: %q", column, header)
 		}

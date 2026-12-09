@@ -23,6 +23,7 @@ const (
 )
 
 type noteRowValues struct {
+	tier       string
 	repository string
 	preview    string
 	tags       string
@@ -31,6 +32,7 @@ type noteRowValues struct {
 }
 
 type noteTableWidths struct {
+	tier       int
 	repository int
 	preview    int
 	tags       int
@@ -170,10 +172,11 @@ func noteRepositoryBreakdown(items []note.CatalogNote) string {
 func measureNoteTable(items []note.CatalogNote, now time.Time) noteTableWidths {
 	widths := noteTableWidths{
 		repository: len("REPO"), preview: len("PREVIEW"), tags: len("TAGS"),
-		created: len("CREATED"), updated: len("UPDATED"),
+		created: len("CREATED"), updated: len("UPDATED"), tier: len("TIER"),
 	}
 	for _, item := range items {
 		values := noteValues(item, now)
+		widths.tier = max(widths.tier, cells.Width(values.tier))
 		widths.repository = max(widths.repository, cells.Width(values.repository))
 		widths.preview = max(widths.preview, cells.Width(values.preview))
 		widths.tags = max(widths.tags, cells.Width(values.tags))
@@ -186,6 +189,7 @@ func measureNoteTable(items []note.CatalogNote, now time.Time) noteTableWidths {
 func noteTableColumns(widths noteTableWidths, frameWidth int) []column {
 	columns := []column{
 		{name: "REPO", width: widths.repository, priority: 20},
+		{name: "TIER", width: widths.tier, required: true, priority: 40},
 		{name: "PREVIEW", width: widths.preview, flex: true, required: true, priority: 40, minimum: minimumNotePreviewCells},
 		{name: "TAGS", width: widths.tags, flex: true, required: true, priority: 40, minimum: minimumNoteTagsCells},
 		{name: "CREATED", width: widths.created, required: true, priority: 40},
@@ -219,6 +223,8 @@ func renderNoteRow(item note.CatalogNote, now time.Time, columns []column, paneW
 		switch item.name {
 		case "REPO":
 			rowCells = append(rowCells, values.repository)
+		case "TIER":
+			rowCells = append(rowCells, palette.Paint(theme.RoleAccent, values.tier))
 		case "PREVIEW":
 			rowCells = append(rowCells, palette.Paint(theme.RoleNeutral4, values.preview))
 		case "TAGS":
@@ -240,7 +246,14 @@ func renderNoteRow(item note.CatalogNote, now time.Time, columns []column, paneW
 }
 
 func noteValues(item note.CatalogNote, now time.Time) noteRowValues {
+	var tiers []string
+	for _, tag := range item.Tags {
+		if isNoteTierTag(tag) {
+			tiers = append(tiers, tag)
+		}
+	}
 	return noteRowValues{
+		tier:       cells.TruncateEllipsis(strings.Join(tiers, ", "), maxNoteTagsCells),
 		repository: boundedNoteValue(item.RepositoryName, maxNoteRepositoryCells),
 		preview:    boundedNoteValue(item.Text, maxNotePreviewCells),
 		tags:       cells.TruncateEllipsis(noteSortTags(item), maxNoteTagsCells),
@@ -257,7 +270,7 @@ func noteRelativeAge(value, now time.Time) string {
 }
 
 // isNoteTierTag recognizes the priority convention "tier<digits>" used to
-// group notes into ordered priority sections.
+// order notes by priority and display their tier separately from other tags.
 func isNoteTierTag(tag string) bool {
 	rest, found := strings.CutPrefix(tag, "tier")
 	if !found || rest == "" {
