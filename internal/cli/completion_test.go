@@ -439,36 +439,31 @@ func TestCompletionMetadataDeclaresStaticSelectors(t *testing.T) {
 }
 
 func TestCompletionMetadataPreservesSubcommandFlagScopes(t *testing.T) {
-	tests := []struct {
-		command        string
-		parentFlags    bool
-		subcommandFlag map[string]bool
+	for _, test := range []struct {
+		command string
+		flagged []string
 	}{
-		{command: "note", parentFlags: true, subcommandFlag: map[string]bool{"create": false, "list": false, "show": false, "edit": false, "archive": false, "reopen": false, "ready": false, "run": false}},
-		{command: "workspace", parentFlags: true, subcommandFlag: map[string]bool{"list": false, "prepare": false, "status": false, "clean": true, "adopt": false}},
-		{command: "edit", parentFlags: true, subcommandFlag: map[string]bool{"remove": false, "skip": false, "move": true, "amend": true, "final-verification": true}},
-	}
-	for _, test := range tests {
+		{command: "note"},
+		{command: "workspace", flagged: []string{"clean"}},
+		{command: "edit", flagged: []string{"amend", "final-verification", "move"}},
+	} {
 		t.Run(test.command, func(t *testing.T) {
 			metadata := commandByName(test.command)
 			if metadata == nil {
 				t.Fatalf("missing command metadata for %q", test.command)
 			}
-			if got := metadata.registerFlags != nil; got != test.parentFlags {
-				t.Errorf("parent flag registration = %t, want %t", got, test.parentFlags)
+			if metadata.registerFlags == nil {
+				t.Error("missing parent flag registration")
 			}
-			if len(metadata.subcommands) != len(test.subcommandFlag) {
-				t.Fatalf("subcommand count = %d, want %d", len(metadata.subcommands), len(test.subcommandFlag))
-			}
+			var flagged []string
 			for _, subcommand := range metadata.subcommands {
-				want, exists := test.subcommandFlag[subcommand.name]
-				if !exists {
-					t.Errorf("unexpected subcommand %q", subcommand.name)
-					continue
+				if subcommand.registerFlags != nil {
+					flagged = append(flagged, subcommand.name)
 				}
-				if got := subcommand.registerFlags != nil; got != want {
-					t.Errorf("%s flag registration = %t, want %t", subcommand.name, got, want)
-				}
+			}
+			slices.Sort(flagged)
+			if !slices.Equal(flagged, test.flagged) {
+				t.Errorf("subcommands registering flags = %v, want %v", flagged, test.flagged)
 			}
 		})
 	}

@@ -40,9 +40,9 @@
 - policy-v1/randomized pi|inherited|inherited|inherited|prompt-v1|default: assigned=3 overrides=0 linked=2 matured=1 censored=1 weight sum=6.00 weighted completion=100.0%
 
 ## Outlier plans
-Showing 5 of 6 outlier plans; 1 outlier plan omitted.
 - `outlier-6`: output_tokens=6500, cost=$5.50
 - `outlier-5`: output_tokens=6400, cost=$4.50
 - `outlier-4`: output_tokens=6300, cost=$3.50
 - `outlier-3`: output_tokens=6200, cost=$2.50
 - `outlier-2`: output_tokens=6100, cost=$1.50
+Showing 5 of 6 outlier plans; 1 outlier plan omitted.

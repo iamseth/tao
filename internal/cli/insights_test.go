@@ -722,7 +722,7 @@ func TestInsightsDigestGlobalCapPreservesUTF8(t *testing.T) {
 	if out.Len() > digestMaxBytes {
 		t.Fatalf("digest length = %d, want <= %d", out.Len(), digestMaxBytes)
 	}
-	if !strings.HasSuffix(out.String(), "\n… digest truncated\n") {
+	if !strings.HasSuffix(out.String(), "\n… digest truncated in Outlier plans\n") {
 		t.Fatalf("digest did not exercise global cap:\n%s", out.String())
 	}
 	if !utf8.ValidString(out.String()) {

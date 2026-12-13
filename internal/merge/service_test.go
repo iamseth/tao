@@ -443,6 +443,9 @@ func TestMergeRecordContractGuards(t *testing.T) {
 				t.Fatalf("Merge() = %v, want %v", err, want)
 			}
 			if want != nil {
+				if errors.Is(want, ErrFinalVerificationRequired) && strings.Count(err.Error(), ErrFinalVerificationRequired.Error()) != 1 {
+					t.Fatalf("expected verification refusal exactly once: %v", err)
+				}
 				if errors.Is(want, ErrFinalVerificationRequired) && strings.Contains(err.Error(), "comment") {
 					t.Fatalf("verification refusal names review verdict: %v", err)
 				}

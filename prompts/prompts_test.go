@@ -1019,6 +1019,23 @@ func TestRenderedSliceFixDiagnosisReadiness(t *testing.T) {
 	}
 }
 
+func TestPlanPromptHandoffFollowsOpenQuestions(t *testing.T) {
+	got, err := Render(PromptPlan, Data{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, closing, ok := strings.Cut(got, "After returning the Planning Packet, close according to its Open Questions:")
+	for _, want := range []string{
+		"If Open Questions is `None`, say the packet is slice-ready and recommend `/tao-slice` now, without asking for confirmation.",
+		"If Open Questions lists unresolved decisions, name them and recommend `/tao-grill-me` on those decisions before slicing. Do not recommend `/tao-slice` yet.",
+		"Stay in read-only PLAN mode and do not invoke either command.",
+	} {
+		if !ok || !strings.Contains(closing, want) {
+			t.Errorf("missing planning handoff instruction %q", want)
+		}
+	}
+}
+
 func TestPlanPromptDefinesStrictNoteSourceContract(t *testing.T) {
 	got, err := Render(PromptPlan, Data{Arguments: "note:abc123 keep the CLI small"})
 	if err != nil {

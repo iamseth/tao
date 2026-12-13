@@ -71,9 +71,9 @@ Skipped-source warnings:
 -   none
 
 ## Repository-qualified outlier plans
-Showing 5 of 6 outlier plans; 1 outlier plan omitted.
 - `alpha [repo-a]/outlier-6`: output_tokens=6500, cost=$5.50
 - `alpha [repo-a]/outlier-5`: output_tokens=6400, cost=$4.50
 - `alpha [repo-a]/outlier-4`: output_tokens=6300, cost=$3.50
 - `alpha [repo-a]/outlier-3`: output_tokens=6200, cost=$2.50
 - `alpha [repo-a]/outlier-2`: output_tokens=6100, cost=$1.50
+Showing 5 of 6 outlier plans; 1 outlier plan omitted.

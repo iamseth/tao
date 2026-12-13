@@ -559,8 +559,10 @@ therefore change at read time; stored events and lifecycle behavior do not.
 
 `tao insights` reports evidence and coverage; it does not generate advice. Its
 bounded digest selects output-token and cost outliers independently so one
-metric cannot crowd out the other, and states how many detected outlier plans
-were omitted; the full report remains uncapped. Structured event rows add
+metric cannot crowd out the other. The omission count follows the selected
+outliers. If the digest exceeds 4096 bytes, it ends on a complete line and
+names the section cut short instead of showing a partial entry. The full
+report remains uncapped. Structured event rows add
 observed plan breadth and absolute UTC recency (plus repository breadth only in
 all-repository scope). These counts are audit observations, not rates, causal
 classifications, or authority to retry or recover; when counted historical

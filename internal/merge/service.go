@@ -1877,6 +1877,9 @@ func mergePlanWorktreeIdentity(detail *plan.PlanDetail) workspace.PlanWorktreeId
 
 func requireRecordFinalVerification(detail *plan.PlanDetail) error {
 	if err := plan.RequireCurrentFinalVerification(detail); err != nil {
+		if err.Error() == ErrFinalVerificationRequired.Error() {
+			return fmt.Errorf("plan %s: %w", detail.State.Plan.ID, ErrFinalVerificationRequired)
+		}
 		return fmt.Errorf("plan %s: %w: %v", detail.State.Plan.ID, ErrFinalVerificationRequired, err) //nolint:errorlint // Only the record-path sentinel is part of this error contract.
 	}
 	return nil

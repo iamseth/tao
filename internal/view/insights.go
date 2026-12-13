@@ -116,6 +116,7 @@ func (p insightsProjection) render(out io.Writer) error {
 	}
 	target := out
 	var digest strings.Builder
+	var sectionStarts []int
 	if p.options.Format == InsightsFormatDigest {
 		target = &digest
 	}
@@ -124,18 +125,18 @@ func (p insightsProjection) render(out io.Writer) error {
 		return err
 	}
 	if stop {
-		if err := p.renderPlannerRouting(target); err != nil {
-			return err
+		p.sections = []insightsSection{insightsSectionPlannerRouting}
+	}
+	for _, section := range p.sections {
+		if p.options.Format == InsightsFormatDigest {
+			sectionStarts = append(sectionStarts, digest.Len())
 		}
-	} else {
-		for _, section := range p.sections {
-			if err := p.renderSection(target, section); err != nil {
-				return err
-			}
+		if err := p.renderSection(target, section); err != nil {
+			return err
 		}
 	}
 	if p.options.Format == InsightsFormatDigest {
-		_, err = io.WriteString(out, limitDigest(digest.String()))
+		_, err = io.WriteString(out, limitDigest(digest.String(), sectionStarts))
 	}
 	return err
 }
@@ -645,18 +646,9 @@ func (p insightsProjection) renderOutliers(out io.Writer) error {
 		return writef(out, "%s%s\n", prefix, none)
 	}
 	items := p.report.OutlierPlans
+	var total int
 	if digest {
-		var total int
 		items, total = selectDigestOutliers(items, digestMaxOutlierPlans)
-		if omitted := total - len(items); omitted > 0 {
-			planWord := "plans"
-			if omitted == 1 {
-				planWord = "plan"
-			}
-			if err := writef(out, "Showing %d of %d outlier plans; %d outlier %s omitted.\n", len(items), total, omitted, planWord); err != nil {
-				return err
-			}
-		}
 	}
 	for _, item := range items {
 		label := item.PlanID
@@ -674,6 +666,14 @@ func (p insightsProjection) renderOutliers(out io.Writer) error {
 		} else if err := writef(out, "  %s: output_tokens=%d cost=$%.2f (output=%t, cost=%t)\n", label, item.OutputTokens, item.Cost, item.OutputTokensOutlier, item.CostOutlier); err != nil {
 			return err
 		}
+	}
+	// Report the selection count only after all selected rows fit.
+	if omitted := total - len(items); digest && omitted > 0 {
+		planWord := "plans"
+		if omitted == 1 {
+			planWord = "plan"
+		}
+		return writef(out, "Showing %d of %d outlier plans; %d outlier %s omitted.\n", len(items), total, omitted, planWord)
 	}
 	return nil
 }
@@ -946,12 +946,26 @@ func limitDigestText(value string) string {
 	return truncateUTF8(value, digestMaxTextBytes-len("…")) + "…"
 }
 
-func limitDigest(value string) string {
+func limitDigest(value string, sectionStarts []int) string {
 	if len(value) <= digestMaxBytes {
 		return value
 	}
-	const suffix = "\n… digest truncated\n"
-	return truncateUTF8(value, digestMaxBytes-len(suffix)) + suffix
+	// Use renderer boundaries, not heading-like text in report data. If the
+	// notice pushes the cut into an earlier section, use that section's name.
+	end := len(value)
+	for _, start := range slices.Backward(sectionStarts) {
+		if start < digestMaxBytes {
+			heading, _, _ := strings.Cut(strings.TrimPrefix(value[start:], "\n## "), "\n")
+			suffix := "… digest truncated in " + heading + "\n"
+			limit := min(end-1, digestMaxBytes-len(suffix))
+			if limit >= start {
+				cut := strings.LastIndexByte(value[:limit], '\n') + 1
+				return value[:cut] + suffix
+			}
+		}
+		end = start
+	}
+	return "… digest truncated in summary\n"
 }
 
 func truncateUTF8(value string, maxBytes int) string {

@@ -605,6 +605,31 @@ func TestRepositoryInsightsDoNotRenderRecentLogCoverage(t *testing.T) {
 	}
 }
 
+func TestLimitDigestKeepsCompleteLinesAndNamesCutSection(t *testing.T) {
+	header := "# Digest\n"
+	first := "\n## Rework loops\n- complete\n"
+	last := "\n## Repository-qualified outlier plans\n- 界\n"
+	row := "- " + strings.Repeat("界", digestMaxBytes) + "\n"
+	start := len(header) + len(first)
+	got := limitDigest(header+first+last+row, []int{len(header), start})
+	want := header + first + last + "… digest truncated in Repository-qualified outlier plans\n"
+	if got != want {
+		t.Fatalf("got %q, want %q", got, want)
+	}
+
+	// The last section starts under the cap but its notice would not fit.
+	padded := first + strings.Repeat("x", digestMaxBytes-start-2) + "\n"
+	got = limitDigest(header+padded+last, []int{len(header), len(header) + len(padded)})
+	want = header + first + "… digest truncated in Rework loops\n"
+	if got != want {
+		t.Fatalf("cut across section boundary: got %q, want %q", got, want)
+	}
+	exact := strings.Repeat("x", digestMaxBytes-1) + "\n"
+	if limitDigest(exact, nil) != exact {
+		t.Fatal("digest at the byte limit changed")
+	}
+}
+
 func TestInsightsDigestTruncationPreservesUTF8AtBoundaries(t *testing.T) {
 	for _, test := range []struct {
 		name string

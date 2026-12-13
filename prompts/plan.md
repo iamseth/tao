@@ -137,4 +137,9 @@ Do not include note text in this section and do not add, remove, rename, or reor
 - <notes for `/tao-slice` about suggested slice boundaries, dependencies, or approvals>
 ```
 
-After returning the Planning Packet, tell the user to run `/tao-slice` when they are ready to create Tao plan artifacts.
+After returning the Planning Packet, close according to its Open Questions:
+
+- If Open Questions is `None`, say the packet is slice-ready and recommend `/tao-slice` now, without asking for confirmation. Recommend the same session if it supports slash commands; otherwise give the user the command to run next.
+- If Open Questions lists unresolved decisions, name them and recommend `/tao-grill-me` on those decisions before slicing. Do not recommend `/tao-slice` yet.
+
+This is a recommendation only. Stay in read-only PLAN mode and do not invoke either command.
