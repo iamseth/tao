@@ -12,6 +12,7 @@
 - [docs/agent-input-trust.md](docs/agent-input-trust.md) is the maintainer audit of agent-written inputs and their mitigations.
 - This is a Go module (`github.com/iamseth/tao`) targeting Go `1.27.2` in `go.mod`.
 - CLI entrypoint is `cmd/tao/main.go`; command parsing lives in `internal/cli`.
+- Keep `internal/issue` (identity) and `internal/issueprovider` (capabilities) tracker-neutral. Use `internal/issueprovider/contracttest` for reusable offline checks. Put concrete trackers only under `internal/issueprovider/adapters/<provider>`; only adapters and the `internal/cli` composition root may import that subtree in production. Keep repository hosting separate. Review adapter placement explicitly: the import guard cannot recognize a misplaced implementation.
 - Shared monitor row label projection and status roles live in `internal/monitor/rowlabel`; TTY/color detection lives in `internal/term`, and the shared palette and themes live in `internal/theme`.
 - internal/monitor is a presentation-only read model: it must not import internal/merge, internal/run, or internal/agent, and it receives single-merge recovery classification only through Collector.SingleMergeRecoveryInspector, wired by internal/cli.
 - Cross-process plan run locks live in `internal/plan`; the run header view model and renderer live in `internal/runheader`.
