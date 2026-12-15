@@ -97,10 +97,17 @@ func (a App) show(ctx context.Context, repo plan.Repository, args []string) erro
 				Instruction: "Wait for the active merge to finish.", Reason: "merge is in progress",
 			}, Alternatives: []plan.PlanAction{}}
 		}
+		var blocker *blockerView
+		if slice := runBlockedSlice(loaded.Detail, loaded.Derived); slice != nil && slice.Status == plan.StatusBlocked {
+			block := runpkg.NewBlockedSliceError(loaded.Detail, slice.ID, "", nil)
+			view := a.projectBlocker(ctx, loaded.Detail, block)
+			blocker = &view
+		}
 		return encoder.Encode(struct {
 			planview.ShowPayload
+			Blocker         *blockerView         `json:"blocker,omitempty"`
 			MergeInProgress *showMergeInProgress `json:"merge_in_progress,omitempty"`
-		}{payload, merging})
+		}{ShowPayload: payload, Blocker: blocker, MergeInProgress: merging})
 	}
 	a, err = a.settingsForPlanRoot(ctx, root)
 	if err != nil {

@@ -101,7 +101,7 @@ func TestCommandHelpRendersOptionsExamplesAndFlaglessCommands(t *testing.T) {
 	if err := app.Run(context.Background(), []string{"run", "--help"}); err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"Run pending slices for a Tao plan", "Examples:", "Options:", "--review-agent", "--max-slices", "--auto-rework", "--max-rework-attempts", "Usage:\n  tao run (r)"} {
+	for _, want := range []string{"Run pending slices for a Tao plan", "--json", "Blocked runs exit 3", "Examples:", "Options:", "--review-agent", "--max-slices", "--auto-rework", "--max-rework-attempts", "Usage:\n  tao run (r)"} {
 		if !strings.Contains(out.String(), want) {
 			t.Fatalf("expected run help to contain %q, got %q", want, out.String())
 		}

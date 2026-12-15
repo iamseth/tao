@@ -3,8 +3,13 @@ package main
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -67,6 +72,56 @@ func TestNoteRunUsageExitCodes(t *testing.T) {
 		var out, errOut bytes.Buffer
 		if code := run(context.Background(), tc.args, strings.NewReader(""), &out, &errOut); code != tc.code {
 			t.Fatalf("%v: exit=%d stderr=%s", tc.args, code, &errOut)
+		}
+	}
+}
+
+func TestRunBlockerOutcome(t *testing.T) {
+	t.Setenv("TAO_DATA_HOME", t.TempDir())
+	root := t.TempDir()
+	const id = "20260430-1200-run-plan"
+	dir := filepath.Join(root, id)
+	if err := os.Mkdir(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	// Use a throwaway repository: run admission locks the recorded repo
+	// root, and the real checkout is held while `tao merge` runs verify.
+	repo := t.TempDir()
+	init := exec.Command("git", "-C", repo, "init", "-q", "-b", "feature") //nolint:gosec // G204: fixed git command with test paths
+	if output, err := init.CombinedOutput(); err != nil {
+		t.Fatalf("git init: %v\n%s", err, output)
+	}
+	for name, data := range map[string]string{
+		"state.json":  fmt.Sprintf(`{"schema":"tao.plan.state.v1","status":"blocked","repo":{"root":%q,"branch":"feature"},"workspace":{"strategy":"current"},"plan":{"id":%q,"title":"Run","pending_slices":["001-a"]}}`, repo, id),
+		"slices.json": fmt.Sprintf(`{"schema":"tao.plan.slices.v1","plan_id":%q,"slices":[{"id":"001-a","title":"A","status":"blocked","blocker_note":"waiting"}]}`, id),
+	} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(data), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, machine := range []bool{true, false} {
+		var out, diagnostics bytes.Buffer
+		args := []string{"--plans-dir", root, "run", fmt.Sprintf("--json=%t", machine), "--execution-mode=current", "--commit-policy=none", "--no-review", id}
+		if code := run(t.Context(), args, strings.NewReader(""), &out, &diagnostics); code != 3 {
+			t.Fatalf("exit=%d stdout=%s stderr=%s", code, &out, &diagnostics)
+		}
+		if !machine {
+			if strings.Count(diagnostics.String(), "Blocked slice 001-a") != 1 {
+				t.Fatal(diagnostics.String())
+			}
+			continue
+		}
+		var result struct {
+			Status  string
+			PlanID  string `json:"plan_id"`
+			Blocker struct{ Slice string }
+		}
+		dec := json.NewDecoder(&out)
+		if err := dec.Decode(&result); err != nil || result.Status != "blocked" || result.PlanID != id || result.Blocker.Slice != "001-a" || !errors.Is(dec.Decode(new(any)), io.EOF) {
+			t.Fatalf("outcome=%+v err=%v", result, err)
+		}
+		if strings.Contains(strings.ToLower(diagnostics.String()), "blocked") {
+			t.Fatal(diagnostics.String())
 		}
 	}
 }

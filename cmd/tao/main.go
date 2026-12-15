@@ -21,7 +21,7 @@ func run(ctx context.Context, args []string, in io.Reader, out io.Writer, errOut
 }
 
 func reportExit(err error, errOut io.Writer) int {
-	if err != nil {
+	if cli.ShouldReportError(err) {
 		_, _ = fmt.Fprintln(errOut, err)
 	}
 	return cli.ExitCode(err)

@@ -19,10 +19,10 @@ var runCommand = commandMetadata{
 	name:      "run",
 	minPrefix: "r",
 	usageLines: []string{
-		"run (r) [--agent pi|claude] [--session-timeout DURATION] [--review-agent pi|claude] [--model NAME] [--effort NAME] [--rework-escalation-model NAME] [--max-slices N] [--commit-policy slice|none] [--execution-mode isolated|current] [--pull-request] [--continue|--restart|--repair-verification|--reverify] [--no-review] [--no-run-header] [--auto-rework] [--max-rework-attempts N] [--rework-restart] [--dangerously-skip-permissions] <plan-id-or-slug-or-path>",
+		"run (r) [--agent pi|claude] [--session-timeout DURATION] [--review-agent pi|claude] [--model NAME] [--effort NAME] [--rework-escalation-model NAME] [--max-slices N] [--commit-policy slice|none] [--execution-mode isolated|current] [--pull-request] [--continue|--restart|--repair-verification|--reverify] [--no-review] [--no-run-header] [--json] [--auto-rework] [--max-rework-attempts N] [--rework-restart] [--dangerously-skip-permissions] <plan-id-or-slug-or-path>",
 	},
 	completionDescription: "Run pending slices with the selected agent",
-	long:                  "Run pending slices for a Tao plan with the selected agent. Tao prepares the requested workspace, executes pending work, automatically reworks review findings by default, records verification metadata, and follows the configured commit policy. In a sufficiently large terminal, Tao displays a pinned run header unless --no-run-header disables it.",
+	long:                  "Run pending slices for a Tao plan with the selected agent. Tao prepares the requested workspace, executes pending work, automatically reworks review findings by default, records verification metadata, and follows the configured commit policy. In a sufficiently large terminal, Tao displays a pinned run header unless --no-run-header or --json disables it. Blocked runs exit 3. With --json, progress goes to stderr and stdout receives one final invocation outcome.",
 	examples: "  tao run 20260628-1618-kubectl-style-help\n" +
 		"  tao run --max-slices 1 --commit-policy slice my-plan\n" +
 		"  tao run --auto-rework=false my-plan",
@@ -75,6 +75,7 @@ func (a App) registerRunFlags(fs *flag.FlagSet) {
 	fs.Bool("restart", false, "restart a safe blocked automatic slice on a newer baseline")
 	fs.Bool("repair-verification", false, "append and run one bounded repair for current failed final verification")
 	fs.Bool("reverify", false, "rerun final verification at the exact recorded failed head")
+	fs.Bool("json", false, "write the final run outcome as JSON")
 	fs.Bool("no-run-header", !defaults.RunHeader, "disable the pinned run header")
 	fs.Bool("auto-rework", *defaults.AutoRework, "deprecated: use --max-rework-attempts (false=0, true=5)")
 	fs.Int("rework-escalation-from-attempt", defaults.ReworkEscalationFromAttemptValue(), "first automatic rework attempt eligible for escalation")
@@ -283,10 +284,17 @@ func (a App) run(ctx context.Context, repo planRunRepository, args []string) err
 	return a.runWithRepositorySettings(ctx, repo, args, true)
 }
 
-func (a App) runWithRepositorySettings(ctx context.Context, repo planRunRepository, args []string, compose bool) error {
+func (a App) runWithRepositorySettings(ctx context.Context, repo planRunRepository, args []string, compose bool) (result error) {
 	fs, positional, err := a.parseArgs("run", args, a.registerRunFlags)
 	if err != nil {
 		return err
+	}
+	var outcome runOutcome
+	machine := flagBoolValue(fs, "json")
+	if machine {
+		stdout := a.Out
+		a.Out = a.Err
+		defer func() { result = outcome.write(stdout, result) }()
 	}
 	// Validate explicit selection syntax even before resolving the selected plan.
 	if _, err := effortFlagValue(fs); err != nil {
@@ -314,13 +322,16 @@ func (a App) runWithRepositorySettings(ctx context.Context, repo planRunReposito
 	if recoveryModeCount > 1 {
 		return fmt.Errorf("--continue, --restart, --repair-verification, and --reverify are mutually exclusive")
 	}
-	if err := requirePositionals(positional, 1, "usage: tao run [--agent pi|claude] [--session-timeout DURATION] [--review-agent pi|claude] [--model NAME] [--effort NAME] [--rework-escalation-model NAME] [--max-slices N] [--commit-policy slice|none] [--execution-mode isolated|current] [--pull-request] [--continue|--restart|--repair-verification|--reverify] [--no-review] [--no-run-header] [--auto-rework] [--max-rework-attempts N] [--rework-restart] [--dangerously-skip-permissions] <plan-id-or-slug-or-path>"); err != nil {
+	if err := requirePositionals(positional, 1, "usage: tao run [--agent pi|claude] [--session-timeout DURATION] [--review-agent pi|claude] [--model NAME] [--effort NAME] [--rework-escalation-model NAME] [--max-slices N] [--commit-policy slice|none] [--execution-mode isolated|current] [--pull-request] [--continue|--restart|--repair-verification|--reverify] [--no-review] [--no-run-header] [--json] [--auto-rework] [--max-rework-attempts N] [--rework-restart] [--dangerously-skip-permissions] <plan-id-or-slug-or-path>"); err != nil {
 		return err
 	}
 	input := positional[0]
 	detail, err := repo.ResolvePlan(ctx, input)
 	if err != nil {
 		return err
+	}
+	if detail != nil {
+		outcome.PlanID = detail.State.Plan.ID
 	}
 	if compose && detail != nil {
 		a, err = a.settingsForPlanRoot(ctx, detail.State.Repo.Root)
@@ -338,8 +349,33 @@ func (a App) runWithRepositorySettings(ctx context.Context, repo planRunReposito
 		RepairVerification: repairVerification,
 		Reverify:           reverify,
 	}
-	return a.executeCommandRunRequest(ctx, repo, input, request, options, reworkRestart)
+	options.NoRunHeader = options.NoRunHeader || machine
+	err = a.executeCommandRunRequest(ctx, repo, input, request, options, reworkRestart)
+	block := runBlocker(err)
+	if block == nil {
+		return err
+	}
+	// The initial detail predates execution and may not even contain a new rework slice.
+	current, lookupErr := repo.ResolvePlan(ctx, block.PlanID)
+	if lookupErr != nil {
+		current = nil
+	}
+	view := a.projectBlocker(ctx, current, block)
+	if machine {
+		outcome.Blocker = &view
+		return &blockedRunMessage{message: block.Error(), cause: err, reported: true}
+	}
+	return &blockedRunMessage{message: renderBlocker(view, a.outputPalette(a.Err)), cause: err}
 }
+
+type blockedRunMessage struct {
+	message  string
+	cause    error
+	reported bool
+}
+
+func (e *blockedRunMessage) Error() string { return e.message }
+func (e *blockedRunMessage) Unwrap() error { return e.cause }
 
 var executeSinglePlan = func(service run.Service, ctx context.Context, request run.Request) error {
 	return service.Execute(ctx, request)
@@ -418,6 +454,9 @@ func decorateRunCannotStartError(ctx context.Context, repo planRunRepository, in
 	if err == nil || !errors.Is(err, run.ErrCannotStart) || repo == nil {
 		return err
 	}
+	if _, ok := errors.AsType[*run.BlockedSliceError](err); ok {
+		return err
+	}
 	detail, resolveErr := repo.ResolvePlan(ctx, input)
 	if resolveErr != nil || detail == nil {
 		return err
@@ -434,9 +473,13 @@ func decorateRunCannotStartError(ctx context.Context, repo planRunRepository, in
 	}
 	derived := plan.Derive(detail, time.Time{})
 	if !derived.Capabilities.NeedsApproval && derived.Capabilities.CanContinue && !derived.Capabilities.CanRun {
-		if slice := runBlockedSlice(detail, derived); slice != nil {
-			return fmt.Errorf("%w\n\n%s", err, planview.FormatBlockedRunGuidance(slice.ID, slice.BlockerNote, commands[0]))
+		// Other refusals (including an unchanged blocker on --continue)
+		// can leave exactly the same continuable state behind.
+		slice := runBlockedSlice(detail, derived)
+		if slice == nil || !runNeedsContinueAfterUnblock(detail, slice) || err.Error() != derived.Capabilities.DisabledReason {
+			return err
 		}
+		return run.NewBlockedSliceError(detail, slice.ID, "", err)
 	}
 	return fmt.Errorf("%w\n\n%s", err, formatRunUnblockCommands(commands))
 }

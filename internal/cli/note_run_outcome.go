@@ -43,6 +43,9 @@ func ExitCode(err error) int {
 	if err == nil {
 		return 0
 	}
+	if _, ok := err.(*blockedRunMessage); ok { //nolint:errorlint // Only classify this node, not joined siblings.
+		return 3
+	}
 	if e, ok := err.(*NoteRunOutcome); ok { //nolint:errorlint // Inspect this node only; recursive traversal below preserves independent joined failures.
 		return e.Code
 	}

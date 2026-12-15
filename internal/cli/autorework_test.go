@@ -714,6 +714,33 @@ func newRecordingAutoReworkRepository(planID string, detail *plan.PlanDetail) *r
 	return &recordingAutoReworkRepository{planRunRepository: fakeRepository{details: map[string]*plan.PlanDetail{planID: detail}}}
 }
 
+func TestRunLaterReworkBlock(t *testing.T) {
+	clearTaoEnv(t)
+	const id = "20260924-2300-rework-block"
+	now := time.Now().UTC()
+	detail, _ := autoReworkTestDetail(id, now)
+	detail.Dir = t.TempDir()
+	repo := newRecordingAutoReworkRepository(id, detail)
+	old := executeSinglePlan
+	t.Cleanup(func() { executeSinglePlan = old })
+	calls := 0
+	var sliceID string
+	executeSinglePlan = func(run.Service, context.Context, run.Request) error {
+		calls++
+		if calls == 1 {
+			return nil
+		}
+		sliceID = detail.State.Plan.PendingSlices[0]
+		return &run.BlockedSliceError{PlanID: id, SliceID: sliceID, Note: "waiting", Cause: run.ErrCannotStart}
+	}
+	app := newTestApp(App{RepositoryAdmission: testRepositoryAdmission, Out: &bytes.Buffer{}, Now: func() time.Time { return now }})
+	err := app.run(context.Background(), repo, []string{"--auto-rework", "--max-rework-attempts", "2", id})
+	if calls != 2 || !errors.Is(err, run.ErrCannotStart) {
+		t.Fatalf("calls=%d err=%v", calls, err)
+	}
+	requireSingleBlock(t, err, id, sliceID, "waiting")
+}
+
 func autoReworkTestDetail(planID string, now time.Time) (*plan.PlanDetail, string) {
 	finding := plan.ReviewFinding{
 		Severity:   "major",

@@ -20,6 +20,7 @@ import (
 	"github.com/iamseth/tao/internal/plan"
 	"github.com/iamseth/tao/internal/promptcapture"
 	"github.com/iamseth/tao/internal/rework"
+	"github.com/iamseth/tao/internal/run"
 	"github.com/iamseth/tao/internal/runstatus"
 	"github.com/iamseth/tao/internal/taodata"
 	"github.com/iamseth/tao/internal/testenv"
@@ -27,6 +28,100 @@ import (
 	"github.com/iamseth/tao/internal/tui"
 	planview "github.com/iamseth/tao/internal/view"
 )
+
+func TestBlockerJSONParity(t *testing.T) {
+	clearTaoEnv(t)
+	f := newRunPlanFixture(t, plan.StatusBlocked, []string{"001-a"}, nil, "001-a", plan.StatusBlocked)
+	detail, err := plan.NewFileRepository(f.root).ResolvePlan(t.Context(), f.id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	repo := fakeRepository{details: map[string]*plan.PlanDetail{f.id: detail}}
+	slice := runSliceByID(detail, "001-a")
+	slice.BlockerNote = "current note"
+	slice.ExecutionRoot = t.TempDir()
+	slice.ExpectedFiles = []string{"src"}
+	detail.State.Repo.BaseCommit = strings.Repeat("a", 40)
+	detail.Events = []plan.Event{
+		{Type: plan.EventTypeSliceBlocked, SliceID: slice.ID, Command: "stale"},
+		{Type: plan.EventTypeSliceBlocked, SliceID: slice.ID, Command: "make test", BlockerCategory: "out_of_scope_gate_failure", Paths: []string{"src/a", "owned", "other"}},
+		{Type: plan.EventTypeSliceBlocked, SliceID: "002-b", Command: "unrelated"},
+	}
+	old := executeSinglePlan
+	t.Cleanup(func() { executeSinglePlan = old })
+	executeSinglePlan = func(run.Service, context.Context, run.Request) error {
+		return run.NewBlockedSliceError(detail, slice.ID, "live.log", run.ErrCannotStart)
+	}
+	var out bytes.Buffer
+	var diffErr error
+	calls := 0
+	app := newTestApp(App{Out: &out, Err: io.Discard, CommandRunner: func(_ context.Context, _, name string, args []string, stdout, _ io.Writer) error {
+		if name != "git" || !strings.Contains(strings.Join(args, " "), "diff --name-only") {
+			t.Fatalf("unexpected command %s %q", name, args)
+		}
+		calls++
+		_, err := io.WriteString(stdout, "owned\x00")
+		return errors.Join(err, diffErr)
+	}})
+	snapshot := func() string {
+		data, err := json.Marshal([]any{detail.State, detail.Slices, detail.Events})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(data)
+	}
+	show := func(wantCalls int) *blockerView {
+		t.Helper()
+		before := snapshot()
+		want := plan.Derive(detail, time.Now()).NextAction
+		out.Reset()
+		calls = 0
+		if err := app.show(t.Context(), repo, []string{"--json", f.id}); err != nil {
+			t.Fatal(err)
+		}
+		var result struct {
+			Blocker *blockerView        `json:"blocker"`
+			Next    plan.PlanNextAction `json:"next_action"`
+		}
+		if err := json.Unmarshal(out.Bytes(), &result); err != nil {
+			t.Fatal(err)
+		}
+		if calls != wantCalls || before != snapshot() || !reflect.DeepEqual(result.Next, want) {
+			t.Fatalf("probes=%d mutated=%v next=%+v want=%+v", calls, before != snapshot(), result.Next, want)
+		}
+		return result.Blocker
+	}
+	for _, scope := range []string{"plan_owned", "unknown"} {
+		if scope == "unknown" {
+			diffErr = errors.New("diff unavailable")
+		}
+		out.Reset()
+		if err := app.run(t.Context(), repo, []string{"--json", "--no-review", f.id}); ExitCode(err) != 3 {
+			t.Fatalf("run: %v", err)
+		}
+		var live runOutcome
+		if err := json.Unmarshal(out.Bytes(), &live); err != nil || live.Blocker == nil || live.Blocker.Log != "live.log" {
+			t.Fatalf("run: %s (%v)", out.String(), err)
+		}
+		live.Blocker.Log = ""
+		got := show(1)
+		if !reflect.DeepEqual(got, live.Blocker) || got.Gate != "make test" || got.Note != slice.BlockerNote || len(got.Remedies) == 0 || len(got.Paths) != 3 || got.Paths[1].Scope != scope {
+			t.Fatalf("show=%+v run=%+v", got, live.Blocker)
+		}
+	}
+	detail.Events = append(detail.Events, plan.Event{Type: plan.EventTypeSliceBlocked, SliceID: slice.ID, Paths: []string{"src/a"}})
+	if got := show(0); got == nil || len(got.Paths) != 1 || got.Paths[0].Scope != "expected_files" {
+		t.Fatalf("expected path: %+v", got)
+	}
+	detail.Events = append(detail.Events, plan.Event{Type: plan.EventTypeSliceBlocked, SliceID: slice.ID})
+	if got := show(0); got == nil || got.Gate != "" || got.Category != "" || len(got.Paths) != 0 || got.Note != slice.BlockerNote {
+		t.Fatalf("legacy block: %+v", got)
+	}
+	detail.State.Status, slice.Status = plan.StatusInProgress, plan.StatusInProgress
+	if show(0) != nil || strings.Contains(out.String(), `"blocker":`) {
+		t.Fatal("historical blocker after unblock")
+	}
+}
 
 func TestShowLiveRunnableWorkspace(t *testing.T) {
 	testenv.SkipIfShort(t)

@@ -831,6 +831,30 @@ plan event. Wait for the active operation to finish, then retry. Diagnostics nam
 observed plans, PIDs and phases when available; unknown values are omitted, and
 missing diagnostics never weaken a held admission lock.
 
+#### Run outcomes
+
+Use `tao run --json <plan-id>` to capture the invocation result. After argument
+parsing, stdout contains one JSON object with `status` and, once resolved, the
+full `plan_id`. Session output, progress, warnings and failure diagnostics go to
+stderr. The pinned header is off. Recovery flags work as usual.
+
+| Status | Exit | Meaning |
+| --- | --- | --- |
+| `success` | 0 | The invocation succeeded. A limit such as `--max-slices 1` can leave more work. |
+| `blocked` | 3 | A slice blocked execution. Only this result includes `blocker`, with the slice, agent note, evidence and advisory remedies. |
+| `failed` | 1 | Another error, including approval refusal, cancellation or transport failure. |
+
+To inspect a blocked slice without retrying, use `tao show --json <plan>`.
+Its optional top-level `blocker` shares the run format: `slice`, `note`,
+`category`, `gate`, `paths` with scope classifications, `log` and ordered
+`remedies`. Only a live run can supply a log path; show leaves `log` empty.
+Scope can be `unknown` when ownership cannot be checked. Remedies are advisory:
+they do not override `next_action` or authorize recovery. Once the slice is
+unblocked, show omits the object even if earlier block events remain.
+
+The same exit codes apply without JSON. Scripts that checked for exit 1 on a
+blocked slice must now handle 3. This does not change `tao note run` outcomes.
+
 Run **`tao run <plan-id>`** day to day. Its `/tao-run` agent implements exactly
 one pending slice per handoff, honoring dependencies and approval, using test-first
 checks, and calling `tao slice-complete` for Tao-owned gates before intent, commit,
@@ -885,6 +909,18 @@ Inspect reported paths and preserve intentional work before retrying.
 - `tao run <plan-id>` — execute all pending slices through verification and review.
 - `tao run --max-slices 1 <plan-id>` — inspect one checkpoint or limit the first
   handoff. The next ordinary run continues the remainder.
+
+For a blocked slice, read the recorded gate and paths separately from the agent
+note. A path marked `unknown` lacks reliable scope evidence; it isn't necessarily
+outside the plan. Check the suggested `tao show` command and the agent log (when
+listed) before acting. Suggestions don't grant permission or clear the block.
+
+Replace placeholders before running an amendment: `FILE` is your written reason
+file, `PATH` a repository-relative path, and `OLD` and `NEW` the exact declared
+command and its replacement, each quoted as one argument. Treat gate replacement
+as a last resort: it can reduce coverage. An unavailable option isn't a workaround;
+for example, generated verification repair gates are frozen. Resolve the cause
+before using `--continue`.
 
 **Choose recovery from the durable condition, not from how the failure looked:**
 

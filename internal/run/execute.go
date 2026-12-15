@@ -717,9 +717,7 @@ func (r SelectedSliceRunner) validateSliceProgress(detail *plan.PlanDetail, befo
 	if !capabilities.Complete && !capabilities.CanRun {
 		cause := runDisabledError(capabilities)
 		if slice := completionSlice(detail, sliceID); slice != nil && slice.Status == plan.StatusBlocked && before.Status != plan.StatusBlocked {
-			command := "tao run --continue " + detail.State.Plan.ID
-			guidance := view.FormatBlockedRunGuidance(sliceID, slice.BlockerNote, command)
-			return fmt.Errorf("%s\nAgent log: %s\n%w", guidance, logPath, cause)
+			return NewBlockedSliceError(detail, sliceID, logPath, cause)
 		}
 		return fmt.Errorf("agent stopped on slice %s; see %s: %w", sliceID, logPath, cause)
 	}

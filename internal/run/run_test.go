@@ -12,6 +12,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode"
 
 	"github.com/iamseth/tao/internal/plan"
 	"github.com/iamseth/tao/internal/plantest"
@@ -2160,17 +2161,26 @@ func TestRunWorkPromptInstructsSliceComplete(t *testing.T) {
 func TestRunPostAgentBlockShowsBoundedPersistedReason(t *testing.T) {
 	t.Parallel()
 	for _, tt := range []struct {
-		name   string
-		reason string
-		want   string
+		name     string
+		reason   string
+		wantNote string
 	}{
-		{name: "bounded sanitized reason", reason: "dependency unavailable\n" + strings.Repeat("界", 400) + "\x1b[31mtail", want: "dependency unavailable "},
-		{name: "legacy missing reason", want: "No blocker reason was recorded."},
+		{
+			name:     "raw persisted reason",
+			reason:   "dependency\x1b\u202eunavailable\n" + strings.Repeat("界", 400) + "tail",
+			wantNote: "dependency unavailable " + strings.Repeat("界", 319-len("dependency unavailable ")) + "…",
+		},
+		{name: "legacy missing reason", wantNote: "No blocker reason was recorded."},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			detail := runPlanDetail(plan.StatusPlanned, []string{"001-a"}, nil, "001-a", plan.StatusPending, nil, nil)
 			blocked := runPlanDetail(plan.StatusBlocked, []string{"001-a"}, nil, "001-a", plan.StatusBlocked, nil, nil)
 			blocked.Slices.Slices[0].BlockerNote = tt.reason
+			blocked.Events = []plan.Event{
+				{Type: plan.EventTypeSliceBlocked, SliceID: "001-a", Command: "old"},
+				{Type: plan.EventTypeSliceBlocked, SliceID: "001-a", Reason: "not the note", BlockerCategory: "verification_environment", Command: "make test", Paths: []string{"a.go"}},
+				{Type: plan.EventTypeSliceBlocked, SliceID: "002-b", Command: "other"},
+			}
 			executor := &countingSliceExecutor{}
 
 			err := executeDetail(context.Background(), detail, func(context.Context, *plan.PlanDetail) (*plan.PlanDetail, error) {
@@ -2181,13 +2191,24 @@ func TestRunPostAgentBlockShowsBoundedPersistedReason(t *testing.T) {
 			if err == nil || !errors.Is(err, ErrCannotStart) {
 				t.Fatalf("expected chained cannot-start error, got %v", err)
 			}
-			for _, want := range []string{"Blocked slice 001-a: " + tt.want, "Resolve this blocker before continuing, then run:", "tao run --continue plan-a"} {
-				if !strings.Contains(err.Error(), want) {
-					t.Fatalf("expected %q in error:\n%s", want, err)
+			block, ok := errors.AsType[*BlockedSliceError](err)
+			if !ok || block.PlanID != "plan-a" || block.SliceID != "001-a" || block.Note != tt.reason || block.Log != plan.LogPath(detail.Dir) || !errors.Is(block.Cause, ErrCannotStart) {
+				t.Fatalf("unexpected blocked outcome: %#v", block)
+			}
+			message := block.Error()
+			for _, want := range []string{"001-a", tt.wantNote, plan.LogPath(detail.Dir), "tao run --continue plan-a"} {
+				if !strings.Contains(message, want) {
+					t.Errorf("Error() = %q, want %q", message, want)
 				}
 			}
-			if strings.Contains(err.Error(), "tail") || strings.Contains(err.Error(), "\x1b") {
-				t.Fatalf("expected bounded terminal-safe blocker context, got:\n%s", err)
+			if strings.Contains(message, "tail") || strings.ContainsFunc(message, func(r rune) bool {
+				return unicode.IsControl(r) || unicode.Is(unicode.Cf, r)
+			}) {
+				t.Errorf("Error() contains unbounded or unsafe text: %q", message)
+			}
+			blocked.Events[1].Paths[0] = "changed"
+			if block.Category != "verification_environment" || block.Gate != "make test" || !slices.Equal(block.Paths, []string{"a.go"}) {
+				t.Fatalf("unexpected event snapshot: %#v", block)
 			}
 			if executor.calls != 1 {
 				t.Fatalf("expected one agent handoff before blocker, got %d", executor.calls)

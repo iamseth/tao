@@ -801,6 +801,52 @@ func TestRunPrerequisiteGateRefusesBeforeWorkspaceOrAgentSideEffects(t *testing.
 	}
 }
 
+func TestRunFirstAgentBlockByPrefix(t *testing.T) {
+	testenv.SkipIfShort(t)
+	clearTaoEnv(t)
+	fixture := newRunPlanFixture(t, plan.StatusPlanned, []string{"001-a"}, nil, "001-a", plan.StatusPending)
+	repo := plan.NewFileRepository(fixture.root)
+	calls := 0
+	var out bytes.Buffer
+	app := newTestApp(App{Out: &out, Err: &out, CommandRunner: func(_ context.Context, _, _ string, args []string, stdout, _ io.Writer) error {
+		writeRunGitOutput(stdout, args)
+		return nil
+	}, ProcessStarter: fakeCLIProcessStarter(t, "stopped", func(string) {
+		calls++
+		detail, err := repo.ResolvePlan(context.Background(), fixture.id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		record, err := plan.NewPlanRecord("", detail)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := record.BlockSlice("001-a", "dependency unavailable\n\x1b[31m"+strings.Repeat("界", 400)+"tail", time.Now().UTC()); err != nil {
+			t.Fatal(err)
+		}
+	})})
+	err := app.run(context.Background(), repo, []string{"--execution-mode", "current", "--commit-policy", "none", "--no-review", fixture.id[:13]})
+	if calls != 1 || !errors.Is(err, run.ErrCannotStart) || strings.Contains(out.String(), "Blocked slice") {
+		t.Fatalf("calls=%d output=%q err=%v", calls, out.String(), err)
+	}
+	requireSingleBlock(t, err, fixture.id, "001-a", "dependency unavailable [31m")
+	if strings.Contains(err.Error(), "界tail") || !strings.Contains(err.Error(), "Agent log: ") {
+		t.Fatalf("expected truncated reason and log path: %v", err)
+	}
+}
+
+func requireSingleBlock(t *testing.T, err error, id, slice, reason string) {
+	t.Helper()
+	block, ok := errors.AsType[*run.BlockedSliceError](err)
+	if !ok || block.PlanID != id || block.SliceID != slice || ExitCode(err) != 3 {
+		t.Fatalf("missing typed block: %v", err)
+	}
+	msg := err.Error()
+	if strings.Contains(msg, "plan "+id+" is blocked") || !strings.HasPrefix(msg, "Blocked slice "+slice+"\n") || !strings.Contains(msg, "Agent note: "+reason) || strings.Count(msg, "tao show "+id) != 1 || !strings.Contains(msg, "What you can do") || strings.Count(msg, "Blocked slice") != 1 || strings.Count(msg, "tao run --continue") != 1 || !strings.Contains(msg, "tao run --continue "+id) || strings.Contains(msg, "\x1b") {
+		t.Fatalf("expected one bounded blocker with canonical continuation, got:\n%s", msg)
+	}
+}
+
 func TestRunBlockedPreflightShowsReasonWithoutStartingAgent(t *testing.T) {
 	for _, tt := range []struct {
 		name   string
@@ -832,14 +878,20 @@ func TestRunBlockedPreflightShowsReasonWithoutStartingAgent(t *testing.T) {
 				return nil, errors.New("agent must not start")
 			}})
 
-			err := app.run(context.Background(), plan.NewFileRepository(fixture.root), []string{"--execution-mode", "current", "--commit-policy", "none", "--no-review", fixture.id})
-			if err == nil {
-				t.Fatal("expected blocked preflight error")
+			err := app.run(context.Background(), plan.NewFileRepository(fixture.root), []string{"--execution-mode", "current", "--commit-policy", "none", "--no-review", fixture.id[:13]})
+			if !errors.Is(err, run.ErrCannotStart) {
+				t.Fatalf("expected blocked preflight error: %v", err)
 			}
-			for _, want := range []string{"Blocked slice 001-a: " + tt.want, "Resolve this blocker before continuing, then run:", "tao run --continue " + fixture.id} {
-				if !strings.Contains(err.Error(), want) {
-					t.Fatalf("expected %q in error:\n%s", want, err)
-				}
+			requireSingleBlock(t, err, fixture.id, "001-a", tt.want)
+			repo := plan.NewFileRepository(fixture.root)
+			detail, err := repo.ResolvePlan(context.Background(), fixture.id)
+			if err != nil {
+				t.Fatal(err)
+			}
+			other := run.CheckRequestCanStart(detail, run.Request{RecoveryMode: run.RecoveryMode{Reverify: true}})
+			got := decorateRunCannotStartError(context.Background(), repo, fixture.id, other)
+			if other == nil || !errors.Is(got, other) || got.Error() != other.Error() {
+				t.Fatal("unrelated refusal was replaced")
 			}
 			if agentCalls != 0 {
 				t.Fatalf("expected no agent handoff, got %d calls", agentCalls)
@@ -854,6 +906,11 @@ func TestRunApprovalGateShowsContinueWhenBlocked(t *testing.T) {
 	detail, err := plan.NewFileRepository(fixture.root).ResolvePlan(context.Background(), fixture.id)
 	if err != nil {
 		t.Fatal(err)
+	}
+	refusal := run.CheckRequestCanStart(detail, run.Request{})
+	decorated := decorateRunCannotStartError(context.Background(), plan.NewFileRepository(fixture.root), fixture.id, refusal)
+	if _, ok := errors.AsType[*run.BlockedSliceError](decorated); ok || decorated == nil || !strings.Contains(decorated.Error(), "tao approve --slice") {
+		t.Fatalf("approval must take priority: %v", decorated)
 	}
 	commands := runUnblockCommands(detail, fixture.id)
 	want := []string{

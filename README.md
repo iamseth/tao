@@ -284,6 +284,13 @@ tao ui
 tao monitor --once # non-interactive snapshot
 ```
 
+For automation, `tao run --json <plan>` writes one final outcome to stdout and
+sends progress to stderr. With or without JSON, a blocked slice now exits **3**
+(formerly 1); success exits 0 and other failures exit 1. For a currently blocked
+slice, `tao show --json <plan>` returns the same optional `blocker` object
+without starting a run. See
+[run outcomes](docs/usage-guide.md#run-outcomes).
+
 A typical execution path uses `tao run <plan>`, `tao review <plan>`, and then
 `tao merge <plan>`. Participating Tao binaries allow concurrent different-plan
 runs but exclude mutating merges from runs and other merges in the same repository,
