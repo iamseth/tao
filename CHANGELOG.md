@@ -9,6 +9,15 @@ stable release.
 
 ## [Unreleased]
 
+### Week of 2026-12-07
+
+#### Added
+- See each note’s priority tier directly in the Notes table, separate from its other tags.
+
+#### Changed
+- Get more complete tier reviews during note grooming: open notes are checked for missing, conflicting, or unrecognized tiers, with justified proposals for canonical tiers.
+- Get clearer diagnostics and next steps: merge refusals are deduplicated, repository insights end at complete lines with a named section and show outlier counts after the rows, and planning handoffs focus on open questions.
+
 ### Week of 2026-11-30
 
 #### Documentation
