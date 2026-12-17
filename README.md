@@ -38,6 +38,73 @@ For workflow guidance, see the [usage guide](docs/usage-guide.md). For the artif
 > [!IMPORTANT]
 > Tao is not a replacement for your coding agent, a generic parallel-agent dashboard, or a cloud platform. Today it supports Pi and Claude.
 
+### Ask your agent whether Tao fits
+
+Not sure Tao suits your repository? Start your coding agent in that repository
+and paste the prompt below. It checks the requirements, looks at how you work,
+asks you a few questions, and gives a verdict before anything is installed.
+
+<details>
+<summary>Fit-assessment prompt</summary>
+
+```text
+Assess whether Tao (https://github.com/iamseth/tao) fits how I work in this
+repository. Tao is a local-first CLI that wraps a coding agent in a durable
+workflow: plan -> slice into small steps -> run each slice in an isolated Git
+worktree -> verify with the repository's own checks -> exact-diff review ->
+merge locally or hand off a PR. I want an honest assessment, and if it fits,
+how to adopt it. "Not a good fit" is an acceptable answer; do not sell me on it.
+
+Do not install anything, change any files, or run Tao during this assessment.
+
+1. Learn what Tao is from its own docs, not from this summary. Read the README,
+   docs/usage-guide.md (at least "Choose your workflow" and "Operational
+   safeguards"), and docs/configuration.md. Note what Tao says it is not.
+
+2. Check the README's prerequisites against my setup (operating system,
+   supported coding agent, Git, Linux sandbox requirement) and stop early if
+   one fails. Check which releases are currently published and which install
+   route would work for me: release binary, Homebrew, or building from source.
+
+3. Look at this repository and how I work in it:
+   - Is there a reliable, non-interactive verification command (tests, lint,
+     build), and how long does it take? Tao depends on checks it can run
+     unattended in a fresh worktree.
+   - Does a fresh worktree need setup (dependency install, env files,
+     generated code, submodules) before those checks pass?
+   - How do changes land today: direct commits, local merges, or pull requests
+     with CI and human review?
+   - What agent instructions, commands, hooks, or other workflow tooling
+     already exist that Tao would overlap or conflict with?
+
+4. Then ask me these questions, all at once, and wait for my answers:
+   - What usually goes wrong with agent work for you today: scope drift,
+     broken tests, unreviewable diffs, losing track of half-finished work,
+     something else, or nothing much?
+   - Is your typical task a quick edit, or multi-step work that takes an agent
+     more than one session?
+   - Do you want to watch the agent work, or hand it a plan and come back to a
+     reviewed result?
+   - Do you work solo, or on a team with required pull-request review?
+   - How much process will you accept per change? Tao adds planning, slicing,
+     and review steps before anything merges.
+   - Are you comfortable with the maturity of the release you would install?
+
+5. Give me a verdict: one of "adopt", "try on one small task", "use only part
+   of it", or "skip". Lead with the verdict, then the three or four facts that
+   decided it, including anything from steps 2-3 that would make it painful.
+   If I mostly do quick interactive edits, say so plainly and recommend
+   skipping.
+
+6. If the verdict is not "skip", propose the smallest trial: the install
+   route, the setup commands, whether I would finish with a local merge or a
+   pull request, any worktree setup Tao would need here, and one real, small
+   task from this repository to run through it first. List what you would run
+   and wait for my go-ahead.
+```
+
+</details>
+
 ---
 
 ## Quickstart
