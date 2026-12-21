@@ -9,6 +9,15 @@ stable release.
 
 ## [Unreleased]
 
+### Week of 2026-12-14
+
+#### Added
+- You can ask your coding agent whether Tao fits your repository and workflow with a copy-paste prompt in the README. It guides the agent to assess prerequisites, ask questions, and recommend adopting, trialing, partially using, or skipping Tao before installation.
+
+#### Changed
+- Blocked runs now show consistent recovery guidance based on the recorded gate and path evidence. `tao run` returns exit code 3 when a run is blocked.
+- You can use `tao run --json` to send progress to stderr and get a single final status, plan ID, and blocker object on stdout. `tao show --json` also includes blocker details for the current blocked slice.
+
 ### Week of 2026-11-30
 
 #### Documentation
